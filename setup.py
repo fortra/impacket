@@ -74,6 +74,7 @@ setup(
     install_requires=['pyasn1>=0.2.3', 'pyasn1_modules', 'pycryptodomex', 'pyOpenSSL', 'six', 'ldap3>=2.5,!=2.5.2,!=2.5.0,!=2.6',
                       'ldapdomaindump>=0.9.0', 'flask>=1.0', 'charset_normalizer'],
     extras_require={':sys_platform=="win32"': ['pyreadline3'],
+                    'dissect': ['dissect.database==1.1'],
                     },
     classifiers=[
         "Programming Language :: Python :: 3.13",
