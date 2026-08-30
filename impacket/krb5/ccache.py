@@ -26,6 +26,7 @@ from struct import pack, unpack, calcsize
 from six import b, PY2
 
 from pyasn1.codec.der import decoder, encoder
+from pyasn1.error import PyAsn1Error
 from pyasn1.type.univ import noValue
 from binascii import hexlify
 
@@ -515,7 +516,11 @@ class CCache:
         # (Section 5.4.2)
         plainText = cipher.decrypt(oldSessionKey, 3, cipherText)
 
-        encASRepPart = decoder.decode(plainText, asn1Spec = EncASRepPart())[0]
+        try:
+            encASRepPart = decoder.decode(plainText, asn1Spec = EncASRepPart())[0]
+        except PyAsn1Error:
+            # RFC 4120 section 5.4.2 permits tag 26 in AS replies for KDC compatibility.
+            encASRepPart = decoder.decode(plainText, asn1Spec = EncTGSRepPart())[0]
         credential = Credential()
         server = types.Principal()
         server.from_asn1(encASRepPart, 'srealm', 'sname')
