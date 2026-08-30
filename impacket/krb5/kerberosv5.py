@@ -391,7 +391,11 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
             else:
                 raise SessionKeyDecryptionError(error_msg, asRep, cipher, key, cipherText)
         raise
-    encASRepPart = decoder.decode(plainText, asn1Spec = EncASRepPart())[0]
+    try:
+        encASRepPart = decoder.decode(plainText, asn1Spec = EncASRepPart())[0]
+    except PyAsn1Error:
+        # RFC 4120 section 5.4.2 permits tag 26 in AS replies for KDC compatibility.
+        encASRepPart = decoder.decode(plainText, asn1Spec = EncTGSRepPart())[0]
 
     # Get the session key and the ticket
     cipher = _enctype_table[encASRepPart['key']['keytype']]
