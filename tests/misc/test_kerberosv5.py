@@ -1,13 +1,15 @@
+from datetime import datetime, timezone
 from unittest import TestCase, mock
 
 from pyasn1.codec.der import decoder, encoder
 from pyasn1.type.univ import noValue
 
 from impacket.krb5 import constants
-from impacket.krb5.asn1 import AS_REP, TGS_REQ, seq_set
+from impacket.krb5.asn1 import AS_REP, EncTGSRepPart, TGS_REQ, seq_set
+from impacket.krb5.crypto import Key, _checksum_table, _enctype_table
 from impacket.krb5.kerberosv5 import DEFAULT_TGS_ENCTYPES, RC4_PREFERRED_TGS_ENCTYPES, KerberosError, \
-    getKerberosTGS, getKerberosTGSRequestEnctypes
-from impacket.krb5.types import Principal
+    getKerberosTGS, getKerberosTGSChecksum, getKerberosTGSRequestEnctypes, getKerberosTGT
+from impacket.krb5.types import KerberosTime, Principal
 
 
 class _RC4Cipher:
@@ -19,8 +21,64 @@ class _RC4Cipher:
 
 
 class KerberosTGSEnctypeTests(TestCase):
+    def test_as_reply_accepts_compatibility_tgs_part_tag(self):
+        clientKey = Key(constants.EncryptionTypes.rc4_hmac.value, b'K' * 16)
+        now = KerberosTime.to_asn1(datetime.now(timezone.utc))
+        encTGSRepPart = EncTGSRepPart()
+        encTGSRepPart['key'] = noValue
+        encTGSRepPart['key']['keytype'] = constants.EncryptionTypes.rc4_hmac.value
+        encTGSRepPart['key']['keyvalue'] = b'S' * 16
+        encTGSRepPart['last-req'] = noValue
+        encTGSRepPart['last-req'][0] = noValue
+        encTGSRepPart['last-req'][0]['lr-type'] = 0
+        encTGSRepPart['last-req'][0]['lr-value'] = now
+        encTGSRepPart['nonce'] = 0
+        encTGSRepPart['flags'] = constants.encodeFlags([])
+        encTGSRepPart['authtime'] = now
+        encTGSRepPart['endtime'] = now
+        encTGSRepPart['srealm'] = 'EXAMPLE.COM'
+        seq_set(encTGSRepPart, 'sname', Principal('krbtgt/EXAMPLE.COM', type=constants.PrincipalNameType.NT_SRV_INST.value).components_to_asn1)
+        reply = self._build_rc4_tgt(_enctype_table[clientKey.enctype].encrypt(clientKey, 3, encoder.encode(encTGSRepPart), None))
+
+        with mock.patch('impacket.krb5.kerberosv5.sendReceive', return_value=reply) as sendReceive:
+            result = getKerberosTGT(Principal('user', type=constants.PrincipalNameType.NT_PRINCIPAL.value), '', 'EXAMPLE.COM', b'', clientKey.contents)
+
+        sendReceive.assert_called_once()
+        self.assertEqual(result[3].contents, b'S' * 16)
+
+    def test_tgs_authenticator_checksum_uses_session_enctype(self):
+        for enctype, checksumType, keyValue in (
+            (
+                constants.EncryptionTypes.des3_cbc_sha1_kd.value,
+                constants.ChecksumTypes.hmac_sha1_des3_kd.value,
+                bytes.fromhex('7A25DF8992296DCEDA0E135BC4046E2375B3C14C98FBC162'),
+            ),
+            (
+                constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value,
+                constants.ChecksumTypes.hmac_sha1_96_aes256.value,
+                b'K' * 32,
+            ),
+            (
+                constants.EncryptionTypes.rc4_hmac.value,
+                constants.ChecksumTypes.hmac_md5.value,
+                b'K' * 16,
+            ),
+        ):
+            with self.subTest(enctype=enctype):
+                key = Key(enctype, keyValue)
+
+                actualChecksumType, checksum = getKerberosTGSChecksum(key, b'encoded-kdc-request-body')
+
+                self.assertEqual(actualChecksumType, checksumType)
+                _checksum_table[actualChecksumType].verify(key, 6, b'encoded-kdc-request-body', checksum)
+
+    def test_tgs_authenticator_checksum_preserves_unsupported_legacy_enctype(self):
+        key = Key(constants.EncryptionTypes.des_cbc_md5.value, b'K' * 8)
+
+        self.assertIsNone(getKerberosTGSChecksum(key, b'encoded-kdc-request-body'))
+
     @staticmethod
-    def _build_rc4_tgt():
+    def _build_rc4_tgt(reply=b'reply'):
         asRep = AS_REP()
         asRep['pvno'] = 5
         asRep['msg-type'] = constants.ApplicationTagNumbers.AS_REP.value
@@ -48,7 +106,7 @@ class KerberosTGSEnctypeTests(TestCase):
 
         asRep['enc-part'] = noValue
         asRep['enc-part']['etype'] = constants.EncryptionTypes.rc4_hmac.value
-        asRep['enc-part']['cipher'] = b'reply'
+        asRep['enc-part']['cipher'] = reply
         return encoder.encode(asRep)
 
     def _assert_request_enctypes(self, requestedEtypes, expectedEtypes):
@@ -67,7 +125,7 @@ class KerberosTGSEnctypeTests(TestCase):
                     None,
                     self._build_rc4_tgt(),
                     _RC4Cipher(),
-                    object(),
+                    Key(constants.EncryptionTypes.rc4_hmac.value, b'K' * 16),
                     etypes=requestedEtypes,
                 )
 

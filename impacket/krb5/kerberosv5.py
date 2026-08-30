@@ -30,13 +30,13 @@ from six import b
 from binascii import unhexlify, hexlify
 
 from impacket.krb5.asn1 import AS_REQ, AP_REQ, TGS_REQ, KERB_PA_PAC_REQUEST, KRB_ERROR, PA_ENC_TS_ENC, AS_REP, TGS_REP, \
-    EncryptedData, Authenticator, EncASRepPart, EncTGSRepPart, seq_set, seq_set_iter, KERB_ERROR_DATA, METHOD_DATA, \
+    EncryptedData, Authenticator, EncASRepPart, EncTGSRepPart, KDC_REQ_BODY, seq_set, seq_set_iter, KERB_ERROR_DATA, METHOD_DATA, \
     ETYPE_INFO2, ETYPE_INFO, AP_REP, EncAPRepPart, KERB_SUPERSEDED_BY_USER
 from impacket.krb5.types import KerberosTime, Principal, Ticket
 from impacket.krb5.gssapi import CheckSumField, GSS_C_DCE_STYLE, GSS_C_MUTUAL_FLAG, GSS_C_REPLAY_FLAG, \
     GSS_C_SEQUENCE_FLAG, GSS_C_CONF_FLAG, GSS_C_INTEG_FLAG
 from impacket.krb5 import constants
-from impacket.krb5.crypto import Key, _enctype_table, InvalidChecksum
+from impacket.krb5.crypto import Key, _checksum_table, _enctype_table, InvalidChecksum
 from impacket.smbconnection import SessionError
 from impacket.spnego import SPNEGO_NegTokenInit, TypesMech, SPNEGO_NegTokenResp, ASN1_OID, asn1encode, ASN1_AID
 from impacket.krb5.gssapi import KRB5_AP_REQ
@@ -78,6 +78,19 @@ def getKerberosTGSRequestEnctypes(etypes=None):
     if len(normalizedEtypes) == 0:
         raise ValueError('At least one TGS request enctype must be specified')
     return normalizedEtypes
+
+
+def getKerberosTGSChecksum(sessionKey, requestBody):
+    checksumTypes = {
+        constants.EncryptionTypes.des3_cbc_sha1_kd.value: constants.ChecksumTypes.hmac_sha1_des3_kd.value,
+        constants.EncryptionTypes.aes128_cts_hmac_sha1_96.value: constants.ChecksumTypes.hmac_sha1_96_aes128.value,
+        constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value: constants.ChecksumTypes.hmac_sha1_96_aes256.value,
+        constants.EncryptionTypes.rc4_hmac.value: constants.ChecksumTypes.hmac_md5.value,
+    }
+    if sessionKey.enctype not in checksumTypes:
+        return None
+    checksumType = checksumTypes[sessionKey.enctype]
+    return checksumType, _checksum_table[checksumType].checksum(sessionKey, 6, requestBody)
 
 
 def sendReceive(data, host, kdcHost, port=88):
@@ -441,20 +454,6 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
     authenticator['cusec'] =  now.microsecond
     authenticator['ctime'] = KerberosTime.to_asn1(now)
 
-    encodedAuthenticator = encoder.encode(authenticator)
-
-    # Key Usage 7
-    # TGS-REQ PA-TGS-REQ padata AP-REQ Authenticator (includes
-    # TGS authenticator subkey), encrypted with the TGS session
-    # key (Section 5.5.1)
-    encryptedEncodedAuthenticator = cipher.encrypt(sessionKey, 7, encodedAuthenticator, None)
-
-    apReq['authenticator'] = noValue
-    apReq['authenticator']['etype'] = cipher.enctype
-    apReq['authenticator']['cipher'] = encryptedEncodedAuthenticator
-
-    encodedApReq = encoder.encode(apReq)
-
     tgsReq = TGS_REQ()
 
     tgsReq['pvno'] =  5
@@ -462,7 +461,6 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
     tgsReq['padata'] = noValue
     tgsReq['padata'][0] = noValue
     tgsReq['padata'][0]['padata-type'] = int(constants.PreAuthenticationDataTypes.PA_TGS_REQ.value)
-    tgsReq['padata'][0]['padata-value'] = encodedApReq
 
     reqBody = seq_set(tgsReq, 'req-body')
 
@@ -484,6 +482,27 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
     reqBody['till'] = KerberosTime.to_asn1(now)
     reqBody['nonce'] = rand.getrandbits(31)
     seq_set_iter(reqBody, 'etype', requestEtypes)
+
+    authenticatorChecksum = getKerberosTGSChecksum(sessionKey, encoder.encode(reqBody.clone(tagSet=KDC_REQ_BODY.tagSet, cloneValueFlag=True)))
+    if authenticatorChecksum is not None:
+        authenticator['cksum'] = noValue
+        authenticator['cksum']['cksumtype'] = authenticatorChecksum[0]
+        authenticator['cksum']['checksum'] = authenticatorChecksum[1]
+
+    encodedAuthenticator = encoder.encode(authenticator)
+
+    # Key Usage 7
+    # TGS-REQ PA-TGS-REQ padata AP-REQ Authenticator (includes
+    # TGS authenticator subkey), encrypted with the TGS session
+    # key (Section 5.5.1)
+    encryptedEncodedAuthenticator = cipher.encrypt(sessionKey, 7, encodedAuthenticator, None)
+
+    apReq['authenticator'] = noValue
+    apReq['authenticator']['etype'] = cipher.enctype
+    apReq['authenticator']['cipher'] = encryptedEncodedAuthenticator
+
+    encodedApReq = encoder.encode(apReq)
+    tgsReq['padata'][0]['padata-value'] = encodedApReq
 
     message = encoder.encode(tgsReq)
     r = sendReceive(message, domain, kdcHost)
