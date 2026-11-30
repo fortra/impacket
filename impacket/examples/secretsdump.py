@@ -992,7 +992,10 @@ class RemoteOperations:
                 scmr.hRControlService(self.__scmr, self.__serviceHandle, scmr.SERVICE_CONTROL_STOP)
             except DCERPCException as e:
                 # Not running (e.g. starting it failed in enableRegistry()): nothing to stop, go on with the restore
-                if e.get_error_code() != system_errors.ERROR_SERVICE_NOT_ACTIVE:
+                # Running dependents (e.g. Dfs on a DC, after an idle stop): it cannot be stopped, go on with the restore
+                if e.get_error_code() == system_errors.ERROR_DEPENDENT_SERVICES_RUNNING:
+                    LOG.info('Service %s cannot be stopped, other running services depend on it' % self.__serviceName)
+                elif e.get_error_code() != system_errors.ERROR_SERVICE_NOT_ACTIVE:
                     raise
             self.__shouldStop = False
         if self.__disabled is True:
