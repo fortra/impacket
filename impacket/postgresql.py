@@ -135,6 +135,10 @@ SCRAM_CHANNEL_BINDING = 'tls-server-end-point'
 # The server rejects GSSAPI encrypted packets of 16kB or more, libpq sends 8kB of cleartext at a time
 PG_GSS_MAX_PACKET = 16384
 PG_GSS_CHUNK_SIZE = 8192
+# Encryption types impacket has RFC 4121 / RFC 4757 per-message tokens for
+PG_GSS_ENCTYPES = (constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value,
+                   constants.EncryptionTypes.aes128_cts_hmac_sha1_96.value,
+                   constants.EncryptionTypes.rc4_hmac.value)
 
 PG_FORMAT_BINARY = 1
 
@@ -356,6 +360,7 @@ class PostgreSQL:
         self.gssKey = None
         self.gssSequence = 0
         self.gssBuffer = b''
+        self.gssUsername = None
         self.socket = None
         self.tls = False
         self.parameters = {}
@@ -405,9 +410,11 @@ class PostgreSQL:
 
     def connect(self):
         self._close()
-        self.gss = self.gssKey = None
+        self.gss = self.gssKey = self.gssUsername = None
         self.gssSequence, self.gssBuffer = 0, b''
         self.authMethod = self.requestedAuth = None
+        self.processID = self.secretKey = self.transactionStatus = None
+        self.parameters, self.notices, self.notifications = {}, [], []
         self.socket, self.tls = self._open_socket()
 
     def cancel(self):
@@ -535,7 +542,7 @@ class PostgreSQL:
             messageType, data = self._recv_message()
             if messageType == PG_MSG_ERROR_RESPONSE:
                 raise PostgreSQLError.from_fields(parse_fields(data))
-            if messageType == PG_MSG_AUTHENTICATION:
+            if messageType == PG_MSG_AUTHENTICATION and len(data) >= 4:
                 return struct.unpack('>L', data[:4])[0], data[4:]
             if messageType == PG_MSG_NEGOTIATE_PROTOCOL_VERSION:
                 LOG.debug('Server negotiated the protocol version down to 3.%d' % struct.unpack('>L', data[:4])[0])
@@ -604,11 +611,11 @@ class PostgreSQL:
         client_first = gs2_header + client_first_bare.encode('ascii')
         self.send_message(PG_MSG_PASSWORD, mechanism.encode('ascii') + b'\x00' +
                           struct.pack('>L', len(client_first)) + client_first)
-        server_first = self._expect_authentication(PG_AUTH_SASL_CONTINUE).decode('utf-8')
+        server_first = self._expect_authentication(PG_AUTH_SASL_CONTINUE).decode('utf-8', 'replace')
         client_final, server_signature = scram_client_final(credentials.password, client_first_bare, server_first,
                                                             gs2_header + cbind_data)
         self.send_message(PG_MSG_PASSWORD, client_final.encode('ascii'))
-        server_final = parse_scram_attributes(self._expect_authentication(PG_AUTH_SASL_FINAL).decode('utf-8'))
+        server_final = parse_scram_attributes(self._expect_authentication(PG_AUTH_SASL_FINAL).decode('utf-8', 'replace'))
         if 'e' in server_final:
             raise PostgreSQLError('SCRAM authentication failed: %s' % server_final['e'])
         expected = base64.b64encode(server_signature).decode('ascii')
@@ -719,7 +726,10 @@ class PostgreSQL:
         :return: True, raises PostgreSQLError or KerberosError otherwise
         """
         lmhash, nthash = self._parse_hashes(hashes)
-        self._startup(database, role or username)
+        if self.gss is None:
+            domain, username, TGT, TGS = self._load_ccache(domain, username, TGT, TGS, useCache)
+        # With a ccache only, the role defaults to the principal the tickets belong to
+        self._startup(database, role or username or self.gssUsername)
         code, _ = self._recv_authentication_request()
         if code == PG_AUTH_OK and self.gss is None:
             raise PostgreSQLError('Server accepts this connection without authentication (trust), the Kerberos '
@@ -730,7 +740,7 @@ class PostgreSQL:
         # Over GSSAPI encryption the server answers Ok at once: it reuses the identity of the encryption context
         if code != PG_AUTH_OK:
             token, cipher, sessionKey, timestamp = self._get_kerberos_token(username, password, domain, lmhash,
-                                                                            nthash, aesKey, kdcHost, TGT, TGS, useCache)
+                                                                            nthash, aesKey, kdcHost, TGT, TGS)
             self.send_message(PG_MSG_PASSWORD, token)
             self._verify_ap_rep(self._wait_authentication_ok(), cipher, sessionKey, timestamp)
         return self._finish_login(PG_AUTH_METHOD_KERBEROS)
@@ -752,27 +762,31 @@ class PostgreSQL:
         if answer != b'G':
             raise PostgreSQLError('Server does not support GSSAPI encryption' if answer == b'N' else
                                   'Unexpected answer to GSSENCRequest: %r' % answer)
+        domain, username, TGT, TGS = self._load_ccache(domain, username, TGT, TGS, useCache)
         token, cipher, sessionKey, timestamp = self._get_kerberos_token(
-            username, password, domain, lmhash, nthash, aesKey, kdcHost, TGT, TGS, useCache,
-            GSS_C_CONF_FLAG | GSS_C_INTEG_FLAG)
+            username, password, domain, lmhash, nthash, aesKey, kdcHost, TGT, TGS, GSS_C_CONF_FLAG | GSS_C_INTEG_FLAG)
         self._send_gss_packet(token)
         encAPRepPart = self._verify_ap_rep(self._recv_gss_packet(), cipher, sessionKey, timestamp)
-        self.gssKey, keyCipher = sessionKey, cipher
+        gssKey = sessionKey
         if encAPRepPart['subkey'].hasValue():
-            keyCipher = _enctype_table[int(encAPRepPart['subkey']['keytype'])]()
-            self.gssKey = Key(keyCipher.enctype, encAPRepPart['subkey']['keyvalue'].asOctets())
-        elif keyCipher.enctype != constants.EncryptionTypes.rc4_hmac.value:
+            keytype = int(encAPRepPart['subkey']['keytype'])
+            if keytype not in PG_GSS_ENCTYPES:
+                raise PostgreSQLError('GSSAPI encryption is not supported with encryption type %d' % keytype)
+            gssKey = Key(keytype, encAPRepPart['subkey']['keyvalue'].asOctets())
+        elif gssKey.enctype != constants.EncryptionTypes.rc4_hmac.value:
             # RFC 4121 tokens built by impacket always flag the acceptor subkey
             raise PostgreSQLError('GSSAPI encryption without an acceptor subkey is not supported')
-        self.gss = GSSAPI(keyCipher)
+        self.gss, self.gssKey, self.gssUsername = GSSAPI(_enctype_table[gssKey.enctype]()), gssKey, username
         return True
 
-    def _get_kerberos_token(self, username, password, domain, lmhash, nthash, aesKey, kdcHost, TGT, TGS, useCache,
+    def _load_ccache(self, domain, username, TGT, TGS, useCache):
+        if TGT is None and TGS is None and useCache:
+            return CCache.parseFile(domain, username, '%s/%s' % (self.krbService, self.remoteName))
+        return domain, username, TGT, TGS
+
+    def _get_kerberos_token(self, username, password, domain, lmhash, nthash, aesKey, kdcHost, TGT, TGS,
                             extraFlags=0):
         spn = '%s/%s' % (self.krbService, self.remoteName)
-        if TGT is None and TGS is None and useCache:
-            domain, username, TGT, TGS = CCache.parseFile(domain, username, spn)
-
         if TGS is not None:
             tgs, cipher, sessionKey = TGS['KDC_REP'], TGS['cipher'], TGS['sessionKey']
         else:
