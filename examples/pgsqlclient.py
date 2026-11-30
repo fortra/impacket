@@ -18,61 +18,19 @@
 #
 
 import argparse
-import cmd
+import codecs
 import logging
 import sys
 from getpass import getpass
 
 from impacket import version
 from impacket.examples import logger
+from impacket.examples.pgsqlshell import PGSQLSHELL
 from impacket.examples.utils import parse_target
 from impacket.krb5.kerberosv5 import KerberosError
 from impacket.postgresql import PostgreSQL, PostgreSQLError
 
 TLS_MODES = {'prefer': None, 'require': True, 'disable': False, 'direct': True}
-
-
-def print_result(result):
-    if result.copy_data:
-        print(result.copy_data.decode('utf-8', 'replace'), end='')
-    if result.columns:
-        names = result.column_names()
-        rows = [['NULL' if value is None else value for value in row] for row in result.rows]
-        widths = [max(len(cell) for cell in column) for column in zip(names, *rows)]
-        line = '   '.join('%%-%ds' % width for width in widths)
-        print(line % tuple(names))
-        print('   '.join('-' * width for width in widths))
-        for row in rows:
-            print(line % tuple(row))
-    if result.tag:
-        print(result.tag)
-
-
-class PGShell(cmd.Cmd):
-    def __init__(self, connection, database):
-        cmd.Cmd.__init__(self)
-        self.connection = connection
-        self.prompt = 'SQL (%s)> ' % database
-        self.intro = '[!] Type any SQL statement, exit to quit'
-
-    def emptyline(self):
-        pass
-
-    def default(self, line):
-        try:
-            for result in self.connection.query(line):
-                print_result(result)
-        except PostgreSQLError as e:
-            logging.error(str(e))
-            return self.connection.socket is None
-        except OSError as e:
-            logging.error('Connection lost: %s' % e)
-            return True
-
-    def do_exit(self, line):
-        return True
-
-    do_EOF = do_exit
 
 
 if __name__ == '__main__':
@@ -90,9 +48,13 @@ if __name__ == '__main__':
                                                                                           '(PostgreSQL 17+) (default prefer)')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
     parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
-    parser.add_argument('-command', action='extend', nargs='*', help='SQL statements to execute. Multiple '
-                                                                     'statements can be passed.')
-    parser.add_argument('-file', type=argparse.FileType('r'), help='input file with SQL statements to execute')
+    parser.add_argument('-show', action='store_true', help='show the queries')
+    parser.add_argument('-codec', action='store', default='utf-8', help='Sets encoding used (codec) from the target\'s '
+                        'output of copy_program (default "utf-8"). If errors are detected, run chcp.com at the target, '
+                        'map the result with https://docs.python.org/3/library/codecs.html#standard-encodings')
+    parser.add_argument('-command', action='extend', nargs='*', help='Commands to execute in the SQL shell. Multiple '
+                                                                     'commands can be passed.')
+    parser.add_argument('-file', type=argparse.FileType('r'), help='input file with commands to execute in the SQL shell')
 
     group = parser.add_argument_group('authentication')
 
@@ -123,6 +85,12 @@ if __name__ == '__main__':
 
     options = parser.parse_args()
     logger.init(options.ts, options.debug)
+
+    try:
+        codecs.lookup(options.codec)
+    except LookupError:
+        logging.error('Unknown codec: %s' % options.codec)
+        sys.exit(1)
 
     domain, username, password, remoteName = parse_target(options.target)
 
@@ -160,7 +128,7 @@ if __name__ == '__main__':
 
     encryption = ' (TLS)' if connection.tls else ' (GSSAPI encryption)' if connection.gss else ''
     logging.info('Connected to PostgreSQL %s%s' % (connection.parameters.get('server_version', ''), encryption))
-    shell = PGShell(connection, options.db)
+    shell = PGSQLSHELL(connection, options.db, options.show, options.codec)
     if options.file:
         for line in options.file:
             print("SQL> %s" % line, end=' ')
@@ -172,5 +140,8 @@ if __name__ == '__main__':
             if shell.onecmd(command):
                 break
     else:
-        shell.cmdloop()
+        try:
+            shell.cmdloop()
+        except KeyboardInterrupt:
+            print()
     connection.disconnect()
