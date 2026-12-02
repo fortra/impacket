@@ -102,6 +102,21 @@ class _RemoteOperationsLifecycleTests:
         scmr.hRControlService.assert_called_once()
         scmr.hRChangeServiceConfigW.assert_called_once()
 
+    def test_restore_goes_on_when_dependent_services_are_running(self):
+        # DC where RemoteRegistry had stopped itself when idle while Dfs, which depends on it, kept running
+        remoteOps = self.newRemoteOps()
+        self.setPrivate(remoteOps, 'shouldStop', True)
+        self.setPrivate(remoteOps, 'serviceHandle', 'service-handle')
+        scmrDce = mock.Mock()
+        self.setPrivate(remoteOps, 'scmr', scmrDce)
+        with self.patchModule('scmr') as scmr:
+            scmr.hRControlService.side_effect = DCERPCException(error_code=system_errors.ERROR_DEPENDENT_SERVICES_RUNNING)
+            with self.assertLogs('impacket', level='INFO'):
+                remoteOps.finish()
+            remoteOps.finish()
+        scmr.hRControlService.assert_called_once()
+        scmrDce.disconnect.assert_called_once_with()
+
     def test_other_stop_errors_are_raised(self):
         remoteOps = self.newRemoteOps()
         self.setPrivate(remoteOps, 'shouldStop', True)
