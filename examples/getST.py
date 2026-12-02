@@ -65,7 +65,7 @@ from pyasn1.type import tag
 
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity
+from impacket.examples.utils import parse_identity, SESSION_KEY_ENCTYPES
 from impacket.krb5 import constants, types, crypto, ccache
 from impacket.krb5.asn1 import AP_REQ, AS_REP, TGS_REQ, Authenticator, TGS_REP, seq_set, seq_set_iter, PA_FOR_USER_ENC, \
     Ticket as TicketAsn1, EncTGSRepPart, PA_PAC_OPTIONS, EncTicketPart, S4UUserID, PA_S4U_X509_USER, KERB_DMSA_KEY_PACKAGE
@@ -86,6 +86,7 @@ class GETST:
         self.__lmhash = ''
         self.__nthash = ''
         self.__aesKey = options.aesKey
+        self.__sessionEtypes = SESSION_KEY_ENCTYPES[getattr(options, 'session_etype', 'auto')]
         self.__options = options
         self.__kdcHost = options.dc_ip
         self.__force_forwardable = options.force_forwardable
@@ -167,6 +168,8 @@ class GETST:
             else:
                 service = "%s/%s@%s" % (service_class, service_hostname, service_realm)
             self.__saveFileName += "@" + service.replace("/", "_")
+        if self.__sessionEtypes is not None and ccache.credentials[0]['key']['keytype'] not in self.__sessionEtypes:
+            raise ValueError('KDC returned a session key enctype outside the requested set')
         logging.info('Saving ticket in %s' % (self.__saveFileName + '.ccache'))
         ccache.saveFile(self.__saveFileName + '.ccache')
 
@@ -346,7 +349,7 @@ class GETST:
 
             reqBody['till'] = KerberosTime.to_asn1(now)
             reqBody['nonce'] = random.getrandbits(31)
-            seq_set_iter(reqBody, 'etype', getKerberosTGSRequestEnctypes())
+            seq_set_iter(reqBody, 'etype', getKerberosTGSRequestEnctypes(self.__sessionEtypes))
             message = encoder.encode(tgsReq)
 
             logging.info('Requesting S4U2Proxy')
@@ -526,7 +529,8 @@ class GETST:
 
         reqBody['till'] = KerberosTime.to_asn1(now)
         reqBody['nonce'] = random.getrandbits(31)
-        seq_set_iter(reqBody, 'etype', getKerberosTGSRequestEnctypes())
+        seq_set_iter(reqBody, 'etype', getKerberosTGSRequestEnctypes(
+            self.__sessionEtypes if self.__no_s4u2proxy else None))
 
         if self.__options.u2u:
             seq_set_iter(reqBody, 'additional-tickets', (ticket.to_asn1(TicketAsn1()),))
@@ -754,7 +758,7 @@ class GETST:
 
         reqBody['till'] = KerberosTime.to_asn1(now)
         reqBody['nonce'] = random.getrandbits(31)
-        seq_set_iter(reqBody, 'etype', getKerberosTGSRequestEnctypes())
+        seq_set_iter(reqBody, 'etype', getKerberosTGSRequestEnctypes(self.__sessionEtypes))
         message = encoder.encode(tgsReq)
 
         logging.info('Requesting S4U2Proxy')
@@ -807,7 +811,8 @@ class GETST:
                 logging.info('Getting ST for user')
 
             serverName = Principal(self.__options.spn, type=constants.PrincipalNameType.NT_SRV_INST.value)
-            tgs, cipher, oldSessionKey, sessionKey = getKerberosTGS(serverName, domain, self.__kdcHost, tgt, cipher, sessionKey, self.__options.renew)
+            tgs, cipher, oldSessionKey, sessionKey = getKerberosTGS(serverName, domain, self.__kdcHost, tgt, cipher, sessionKey, self.__options.renew,
+                                                                               etypes=self.__sessionEtypes)
             self.__saveFileName = self.__user
         else:
             # Here's the rock'n'roll
@@ -848,6 +853,11 @@ if __name__ == '__main__':
                                                              'the identity provided in this scripts is allowed for '
                                                              'delegation to the SPN specified')
     parser.add_argument('-additional-ticket', action='store', metavar='ticket.ccache', help='include a forwardable service ticket in a S4U2Proxy request for RBCD + KCD Kerberos only')
+    parser.add_argument('-session-etype', choices=SESSION_KEY_ENCTYPES, default='auto',
+                        help='Allowed session key enctypes (aes: AES256, AES128); auto preserves negotiation. '
+                             'Does not select ticket encryption or supply an authentication key (-aesKey). '
+                             'Unsupported credentials or KDC policy cause an error. '
+                             'Applies to the final ST or renewed ticket; the initial TGT and intermediate S4U2Self negotiate normally')
     parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
     parser.add_argument('-u2u', dest='u2u', action='store_true', help='Request User-to-User ticket')
