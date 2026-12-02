@@ -1234,6 +1234,10 @@ class MiniShell(cmd.Cmd):
     def emptyline(self):
         pass
 
+    def precmd(self, line):
+        logger.print_timestamp(line, self.stdout)
+        return line
+
     def onecmd(self,s):
         retVal = False
         try:
@@ -1429,7 +1433,7 @@ def main():
     parser.add_argument('volume', action='store', help='NTFS volume to open (e.g. \\\\.\\C: or /dev/disk1s1)')
     parser.add_argument('-extract', action='store', help='extracts pathname (e.g. \\windows\\system32\\config\\sam)')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
-    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
+    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output and executed command')
 
     if len(sys.argv)==1:
         parser.print_help()

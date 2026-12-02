@@ -16,6 +16,7 @@
 
 import logging
 import sys
+import time
 from impacket import version
 from impacket.examples.ntlmrelayx.utils.identity_log import IdentityFilter
 
@@ -25,6 +26,11 @@ from impacket.examples.ntlmrelayx.utils.identity_log import IdentityFilter
 
 # If the scripts want to generate log entries, they can write
 # directly to the root logger (logging.info, debug, etc).
+
+TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+# Set by init() when the script starts with -ts
+_timestamp = False
 
 class ImpacketFormatter(logging.Formatter):
   '''
@@ -55,9 +61,21 @@ class ImpacketFormatterTimeStamp(ImpacketFormatter):
       logging.Formatter.__init__(self,'[%(asctime)-15s] %(bullet)s %(identity)s%(message)s', None)
 
   def formatTime(self, record, datefmt=None):
-      return ImpacketFormatter.formatTime(self, record, datefmt="%Y-%m-%d %H:%M:%S")
+      return ImpacketFormatter.formatTime(self, record, datefmt=TIMESTAMP_FORMAT)
+
+def print_timestamp(line, stream=None):
+    '''
+    Meant to be called from cmd.Cmd.precmd() in semi-interactive shells: when -ts
+    is enabled, prints the current timestamp (same format as the log lines)
+    before the command is executed.
+    '''
+    if _timestamp and line.strip():
+        print('[%s]' % time.strftime(TIMESTAMP_FORMAT), file=stream or sys.stdout)
 
 def init(ts=False, debug=False):
+    global _timestamp
+    _timestamp = ts
+
     # We add a StreamHandler and formatter to the root logger
     handler = logging.StreamHandler(sys.stdout)
 
