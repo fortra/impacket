@@ -28,6 +28,7 @@ from six import PY2
 from impacket.dcerpc.v5 import samr, transport, srvs
 from impacket.dcerpc.v5.dtypes import NULL
 from impacket import LOG
+from impacket.examples import logger
 from impacket.smbconnection import SMBConnection, SMB2_DIALECT_002, SMB2_DIALECT_21, SMB_DIALECT, SessionError, \
     FILE_READ_DATA, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_SHARE_DELETE
 from impacket.smb3structs import FILE_DIRECTORY_FILE, FILE_LIST_DIRECTORY
@@ -81,10 +82,12 @@ class MiniImpacketShell(cmd.Cmd):
         pass
 
     def precmd(self,line):
+        logger.print_timestamp(line, self.stdout)
         # switch to unicode
         if self.outputfile is not None:
             f = open(self.outputfile, 'a')
             f.write('> ' + line + "\n")
+            logger.print_timestamp(line, f)
             f.close()
         if PY2:
             return line.decode('utf-8')

@@ -122,6 +122,10 @@ if __name__ == '__main__':
         def emptyline(self):
             pass
 
+        def precmd(self, line):
+            logger.print_timestamp(line, self.stdout)
+            return line
+
         def do_exit(self, line):
             return True
 
@@ -133,7 +137,7 @@ if __name__ == '__main__':
     parser.add_argument('-namespace', action='store', default='//./root/cimv2', help='namespace name (default //./root/cimv2)')
     parser.add_argument('-file', type=argparse.FileType('r'), help='input file with commands to execute in the WQL shell')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
-    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
+    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output and executed command')
     parser.add_argument('-com-version', action='store', metavar = "MAJOR_VERSION:MINOR_VERSION", help='DCOM version, '
                         'format is MAJOR_VERSION:MINOR_VERSION e.g. 5.7')
 
@@ -206,8 +210,9 @@ if __name__ == '__main__':
             shell.cmdloop()
         else:
             for line in options.file.readlines():
-                print("WQL> %s" % line, end=' ')
-                shell.onecmd(line)
+                line = line.rstrip('\r\n')
+                print("WQL> %s" % line)
+                shell.onecmd(shell.precmd(line))
 
         iWbemServices.RemRelease()
         dcom.disconnect()
