@@ -38,6 +38,17 @@ class TestPacHelpers(unittest.TestCase):
         data[24:] = payload
         return bytes(data)
 
+    @staticmethod
+    def _read_buffer_payloads(blob):
+        parsed = pac.PACTYPE(blob)
+        payloads = {}
+        for index in range(parsed['cBuffers']):
+            descriptor = pac.PAC_INFO_BUFFER(parsed['Buffers'][index * 16:])
+            start = descriptor['Offset']
+            end = start + descriptor['cbBufferSize']
+            payloads[descriptor['ulType']] = blob[start:end]
+        return payloads
+
     def test_pac_type_rejects_truncated_buffer_table(self):
         data = pack('<II', 1, 0)
 
@@ -87,108 +98,54 @@ class TestPacHelpers(unittest.TestCase):
         with self.assertRaises(ValueError):
             pac.PACTYPE(data)
 
-    def test_pac_type_rejects_invalid_attributes_flags_length(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_ATTRIBUTES_INFO,
-            pack('<II', 3, 1),
+    def test_pac_type_preserves_existing_checksum_payloads(self):
+        cases = (
+            ('aes ticket with legacy label', pac.PAC_SERVER_CHECKSUM,
+             pack('<l', constants.ChecksumTypes.hmac_md5.value) + b'\x00' * 12),
+            ('type 20 KDC checksum', pac.PAC_PRIVSVR_CHECKSUM,
+             pack('<l', 20) + b'\x00' * 24),
+            ('legacy RSA-MD5', pac.PAC_SERVER_CHECKSUM,
+             pack('<l', 7) + b'\x00' * 16),
         )
 
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
+        for name, buffer_type, payload in cases:
+            with self.subTest(name=name):
+                blob = self._build_single_buffer_pac(buffer_type, payload)
+                self.assertEqual(self._read_buffer_payloads(blob)[buffer_type], payload)
 
-    def test_pac_type_rejects_invalid_attributes_size(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_ATTRIBUTES_INFO,
-            b'\x00' * 7,
+    def test_pac_type_preserves_requestor_and_attribute_flags(self):
+        requestor = pack('<BB6sI', 1, 1, b'\x00\x00\x00\x00\x00\x05', 42)
+        payloads = {
+            pac.PAC_LOGON_INFO: b'logon-info',
+            pac.PAC_ATTRIBUTES_INFO: pack('<II', 2, 0x80000001),
+            pac.PAC_REQUESTOR_INFO: requestor,
+            pac.PAC_PRIVSVR_CHECKSUM: pack('<l', 20) + b'\x00' * 24,
+        }
+        blob = pac.build_pac_type(payloads).getData()
+
+        self.assertEqual(self._read_buffer_payloads(blob), payloads)
+
+    def test_pac_type_reads_generated_legacy_four_buffer_layout(self):
+        payloads = {
+            pac.PAC_LOGON_INFO: b'logon-info',
+            pac.PAC_CLIENT_INFO_TYPE: b'client-info',
+            pac.PAC_SERVER_CHECKSUM: pack('<l', 7) + b'\x00' * 16,
+            pac.PAC_PRIVSVR_CHECKSUM: pack('<l', 7) + b'\x00' * 16,
+        }
+        blob = pac.build_pac_type(payloads, buffer_order=list(payloads)).getData()
+
+        self.assertEqual(self._read_buffer_payloads(blob), payloads)
+
+    def test_pac_type_keeps_inner_buffer_payloads_opaque(self):
+        payloads = (
+            (pac.PAC_ATTRIBUTES_INFO, pack('<II', 2, 0x80000001)),
+            (pac.PAC_REQUESTOR_INFO, b'\x01\x01'),
+            (pac.PAC_SERVER_CHECKSUM, pack('<l', -1) + b'\x00' * 12),
         )
-
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
-
-    def test_pac_type_rejects_unknown_attributes_flags(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_ATTRIBUTES_INFO,
-            pack('<II', 2, 4),
-        )
-
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
-
-    def test_pac_type_rejects_requestor_sid_with_invalid_revision(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_REQUESTOR_INFO,
-            pack('<BB6s', 2, 0, b'\x00\x00\x00\x00\x00\x05'),
-        )
-
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
-
-    def test_pac_type_rejects_truncated_requestor_sid(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_REQUESTOR_INFO,
-            pack('<BB6s', 1, 1, b'\x00\x00\x00\x00\x00\x05'),
-        )
-
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
-
-    def test_pac_type_rejects_requestor_sid_trailing_data(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_REQUESTOR_INFO,
-            pack('<BB6sB', 1, 0, b'\x00\x00\x00\x00\x00\x05', 0),
-        )
-
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
-
-    def test_pac_type_rejects_unsupported_signature_type(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_SERVER_CHECKSUM,
-            pack('<l', -1) + b'\x00' * 12,
-        )
-
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
-
-    def test_pac_type_rejects_signature_without_type(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_SERVER_CHECKSUM,
-            b'\x00' * 3,
-        )
-
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
-
-    def test_pac_type_rejects_truncated_signature(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_SERVER_CHECKSUM,
-            pack('<l', constants.ChecksumTypes.hmac_sha1_96_aes128.value)
-            + b'\x00' * 11,
-        )
-
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
-
-    def test_pac_type_rejects_truncated_hmac_md5_signature(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_SERVER_CHECKSUM,
-            pack('<l', constants.ChecksumTypes.hmac_md5.value)
-            + b'\x00' * 15,
-        )
-
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
-
-    def test_pac_type_rejects_signature_trailing_data(self):
-        data = self._build_single_buffer_pac(
-            pac.PAC_PRIVSVR_CHECKSUM,
-            pack('<l', constants.ChecksumTypes.hmac_sha1_96_aes128.value)
-            + b'\x00' * 15,
-        )
-
-        with self.assertRaises(ValueError):
-            pac.PACTYPE(data)
-
+        for buffer_type, payload in payloads:
+            with self.subTest(buffer_type=buffer_type):
+                blob = self._build_single_buffer_pac(buffer_type, payload)
+                self.assertEqual(self._read_buffer_payloads(blob)[buffer_type], payload)
     def test_pac_type_accepts_valid_fixed_buffers(self):
         requestor = pack(
             '<BB6sI',

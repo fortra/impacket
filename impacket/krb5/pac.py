@@ -430,10 +430,10 @@ def validate_pac(data):
     if table_end > len(data):
         raise ValueError('PAC buffer table is truncated')
 
-    buffers = []
+    # Validate the envelope here; individual PAC readers own buffer semantics.
     ranges = []
     for index in range(buffer_count):
-        buffer_type, buffer_size, offset = unpack_from(
+        _, buffer_size, offset = unpack_from(
             '<IIQ', data, 8 + index * 16
         )
         if offset % 8 != 0:
@@ -444,7 +444,6 @@ def validate_pac(data):
         buffer_end = offset + buffer_size
         if buffer_end > len(data):
             raise ValueError('PAC buffer extends past the input')
-        buffers.append((buffer_type, offset, buffer_end))
         if buffer_size:
             ranges.append((offset, buffer_end))
 
@@ -452,56 +451,6 @@ def validate_pac(data):
     for previous, current in zip(ranges, ranges[1:]):
         if current[0] < previous[1]:
             raise ValueError('PAC buffers overlap')
-
-    for buffer_type, offset, buffer_end in buffers:
-        _validate_pac_buffer(buffer_type, data[offset:buffer_end])
-
-
-def _validate_pac_buffer(buffer_type, data):
-    if buffer_type == PAC_ATTRIBUTES_INFO:
-        if len(data) != 8:
-            raise ValueError('PAC_ATTRIBUTES_INFO has an invalid size')
-        flags_length, flags = unpack_from('<II', data)
-        if flags_length != 2:
-            raise ValueError('PAC_ATTRIBUTES_INFO has an invalid FlagsLength')
-        if flags & ~0x3:
-            raise ValueError('PAC_ATTRIBUTES_INFO contains unknown flags')
-        return
-
-    if buffer_type == PAC_REQUESTOR_INFO:
-        if len(data) < 8:
-            raise ValueError('PAC_REQUESTOR is truncated')
-        revision, sub_authority_count = unpack_from('<BB', data)
-        if revision != 1:
-            raise ValueError(
-                'PAC_REQUESTOR contains an unsupported SID revision'
-            )
-        if len(data) != 8 + sub_authority_count * 4:
-            raise ValueError('PAC_REQUESTOR SID length is inconsistent')
-        return
-
-    if buffer_type not in (PAC_SERVER_CHECKSUM, PAC_PRIVSVR_CHECKSUM):
-        return
-
-    if len(data) < 4:
-        raise ValueError('PAC signature data is truncated')
-    signature_type = unpack_from('<l', data)[0]
-    checksum_profile = _checksum_table.get(signature_type)
-    if checksum_profile is None:
-        checksum_profile = _checksum_table.get(signature_type & 0xffffffff)
-    if checksum_profile is None:
-        raise ValueError('PAC signature uses an unsupported checksum type')
-
-    signature_size = getattr(checksum_profile, 'macsize', None)
-    if signature_size is None:
-        if signature_type != constants.ChecksumTypes.hmac_md5.value:
-            raise ValueError('PAC signature has an unknown checksum size')
-        signature_size = 16
-
-    data_size = len(data) - 4
-    if data_size not in (signature_size, signature_size + 2):
-        raise ValueError('PAC signature length is inconsistent')
-
 
 def get_pad_length(data_length):
     return get_block_length(data_length) - data_length
