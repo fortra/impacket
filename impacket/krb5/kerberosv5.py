@@ -22,6 +22,7 @@ import random
 import socket
 import struct
 
+from Cryptodome.Hash import MD5
 from pyasn1.codec.der import decoder, encoder
 from pyasn1.error import PyAsn1Error
 from pyasn1.type.univ import noValue, Sequence
@@ -80,16 +81,23 @@ def getKerberosTGSRequestEnctypes(etypes=None):
     return normalizedEtypes
 
 
-def getKerberosTGSChecksum(sessionKey, requestBody):
+def getKerberosTGSChecksum(sessionKey, requestBody, checksumtype=None):
+    if isinstance(checksumtype, constants.ChecksumTypes):
+        checksumtype = checksumtype.value
+    if checksumtype == constants.ChecksumTypes.rsa_md5.value:
+        return constants.ChecksumTypes.rsa_md5.value, MD5.new(requestBody).digest()
+
     checksumTypes = {
         constants.EncryptionTypes.des3_cbc_sha1_kd.value: constants.ChecksumTypes.hmac_sha1_des3_kd.value,
         constants.EncryptionTypes.aes128_cts_hmac_sha1_96.value: constants.ChecksumTypes.hmac_sha1_96_aes128.value,
         constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value: constants.ChecksumTypes.hmac_sha1_96_aes256.value,
         constants.EncryptionTypes.rc4_hmac.value: constants.ChecksumTypes.hmac_md5.value,
     }
-    if sessionKey.enctype not in checksumTypes:
+    checksumType = checksumTypes.get(sessionKey.enctype)
+    if checksumtype is not None and checksumtype != checksumType:
+        raise ValueError(f'Unsupported checksum type {checksumtype} for session key enctype {sessionKey.enctype}')
+    if checksumType is None:
         return None
-    checksumType = checksumTypes[sessionKey.enctype]
     return checksumType, _checksum_table[checksumType].checksum(sessionKey, 6, requestBody)
 
 
@@ -418,7 +426,7 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
 
     return tgt, cipher, key, sessionKey
 
-def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew = False, etypes = None):
+def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew = False, etypes = None, *, checksumtype=constants.ChecksumTypes.rsa_md5.value, includeSequenceNumber=True):
 
     requestEtypes = getKerberosTGSRequestEnctypes(etypes)
 
@@ -453,6 +461,8 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
     now = datetime.datetime.now(datetime.timezone.utc)
     authenticator['cusec'] =  now.microsecond
     authenticator['ctime'] = KerberosTime.to_asn1(now)
+    if includeSequenceNumber:
+        authenticator['seq-number'] = rand.randrange(1, 1 << 32)
 
     tgsReq = TGS_REQ()
 
@@ -483,8 +493,8 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
     reqBody['nonce'] = rand.getrandbits(31)
     seq_set_iter(reqBody, 'etype', requestEtypes)
 
-    authenticatorChecksum = getKerberosTGSChecksum(sessionKey, encoder.encode(reqBody.clone(tagSet=KDC_REQ_BODY.tagSet, cloneValueFlag=True)))
-    if authenticatorChecksum is not None:
+    if checksumtype is not None:
+        authenticatorChecksum = getKerberosTGSChecksum(sessionKey, encoder.encode(reqBody.clone(tagSet=KDC_REQ_BODY.tagSet, cloneValueFlag=True)), checksumtype)
         authenticator['cksum'] = noValue
         authenticator['cksum']['cksumtype'] = authenticatorChecksum[0]
         authenticator['cksum']['checksum'] = authenticatorChecksum[1]
@@ -535,7 +545,7 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
     else:
         # Let's extract the Ticket, change the domain and keep asking
         domain = spn.components[1]
-        return getKerberosTGS(serverName, domain, kdcHost, r, cipher, newSessionKey, etypes=requestEtypes)
+        return getKerberosTGS(serverName, domain, kdcHost, r, cipher, newSessionKey, etypes=requestEtypes, checksumtype=checksumtype, includeSequenceNumber=includeSequenceNumber)
 
 ################################################################################
 # DCE RPC Helpers

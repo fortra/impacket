@@ -471,6 +471,7 @@ class EncryptionTypes(Enum):
     rc4_hmac_old_exp             = -135
 
 class ChecksumTypes(Enum):
+    rsa_md5           = 7
     rsa_md5_des       = 8
     rsa_md4_des       = 4
     hmac_md5          = -138
