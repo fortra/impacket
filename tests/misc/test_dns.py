@@ -149,6 +149,34 @@ class DNSTests(unittest.TestCase):
             "  * Domain: ns3.google.com - Type: A [0x0001] - Class: IN [0x0001] - TTL: 5 seconds - {'IPAddress': '216.239.36.10'}\n"
             "  * Domain: ns4.google.com - Type: A [0x0001] - Class: IN [0x0001] - TTL: 8 seconds - {'IPAddress': '216.239.38.10'}\n")
 
+        chk(b"\x6a\x8c\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07\x65\x78\x61"
+            b"\x6d\x70\x6c\x65\x03\x63\x6f\x6d\x00\x00\x0f\x00\x01",
+            "DNS QUERY\n"
+            " - Transaction ID -- [0x6a8c] 27276\n"
+            " - Flags ----------- [0x0100] 256\n"
+            " - QdCount --------- [0x0001] 1\n"
+            " - AnCount --------- [0x0000] 0\n"
+            " - NsCount --------- [0x0000] 0\n"
+            " - ArCount --------- [0x0000] 0\n"
+            " - Questions:\n"
+            "  * Domain: example.com - Type: MX [0x000f] - Class: IN [0x0001]\n")
+
+        chk(b"\x6a\x8c\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00\x07\x65\x78\x61"
+            b"\x6d\x70\x6c\x65\x03\x63\x6f\x6d\x00\x00\x0f\x00\x01\xc0\x0c\x00"
+            b"\x0f\x00\x01\x00\x00\x0e\x10\x00\x14\x00\x0a\x04\x6d\x61\x69\x6c"
+            b"\x07\x65\x78\x61\x6d\x70\x6c\x65\x03\x63\x6f\x6d\x00",
+            "DNS RESPONSE\n"
+            " - Transaction ID -- [0x6a8c] 27276\n"
+            " - Flags ----------- [0x8180] 33152\n"
+            " - QdCount --------- [0x0001] 1\n"
+            " - AnCount --------- [0x0001] 1\n"
+            " - NsCount --------- [0x0000] 0\n"
+            " - ArCount --------- [0x0000] 0\n"
+            " - Questions:\n"
+            "  * Domain: example.com - Type: MX [0x000f] - Class: IN [0x0001]\n"
+            " - Answers:\n"
+            "  * Domain: example.com - Type: MX [0x000f] - Class: IN [0x0001] - TTL: 3600 seconds - {'Preference': 10, 'MailExchanger': b'mail.example.com'}\n")
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=1)
