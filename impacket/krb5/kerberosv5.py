@@ -426,7 +426,7 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
 
     return tgt, cipher, key, sessionKey
 
-def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew = False, etypes = None, *, checksumtype=constants.ChecksumTypes.rsa_md5.value, includeSequenceNumber=True):
+def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew = False, etypes = None, checksumtype=constants.ChecksumTypes.rsa_md5.value, includeSequenceNumber=True):
 
     requestEtypes = getKerberosTGSRequestEnctypes(etypes)
 
