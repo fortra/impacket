@@ -22,8 +22,6 @@
 #   [ ] Parse li records, probable the same as the ri but couldn't find any to probe
 #
 
-from __future__ import division
-from __future__ import print_function
 import sys
 import re
 from binascii import unhexlify
@@ -359,6 +357,9 @@ class saveRegistryParser(Registry):
         return None
 
     def __findSubKey(self, parentKey, subKey):
+        # Keys without subkeys have OffsetSubKeyLf set to -1 (0xffffffff)
+        if parentKey['NumSubKeys'] == 0 or parentKey['OffsetSubKeyLf'] < 0:
+            return None
         lf = self.__getBlock(parentKey['OffsetSubKeyLf'])
         if lf is not None:
             data = lf['HashRecords']

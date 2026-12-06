@@ -50,8 +50,6 @@
 #   - https://www.passcape.com/index.php?section=blog&cmd=details&id=15
 #
 
-from __future__ import division
-from __future__ import print_function
 import argparse
 import codecs
 import logging
@@ -112,6 +110,7 @@ class DumpSecrets:
         self.__justDCNTLM = options.just_dc_ntlm
         self.__justUser = options.just_dc_user
         self.__ldapFilter = options.ldapfilter
+        self.__ldaps = options.ldaps
         self.__skipUser = options.skip_user
         self.__pwdLastSet = options.pwd_last_set
         self.__printUserStatus = options.user_status
@@ -157,14 +156,15 @@ class DumpSecrets:
         self.baseDN = self.baseDN[:-1]
 
         try:
-            self.__ldapConnection = LDAPConnection('ldap://%s' % self.__target, self.baseDN, self.__kdcHost)
+            protocol = 'ldaps' if self.__ldaps else 'ldap'
+            self.__ldapConnection = LDAPConnection('%s://%s' % (protocol, self.__target), self.baseDN, self.__kdcHost)
             if self.__doKerberos is not True:
                 self.__ldapConnection.login(self.__username, self.__password, self.__domain, self.__lmhash, self.__nthash)
             else:
                 self.__ldapConnection.kerberosLogin(self.__username, self.__password, self.__domain, self.__lmhash, self.__nthash,
                                                     self.__aesKey, kdcHost=self.__kdcHost)
         except LDAPSessionError as e:
-            if str(e).find('strongerAuthRequired') >= 0:
+            if not self.__ldaps and str(e).find('strongerAuthRequired') >= 0:
                 # We need to try SSL
                 self.__ldapConnection = LDAPConnection('ldaps://%s' % self.__target, self.baseDN, self.__kdcHost)
                 if self.__doKerberos is not True:
@@ -296,7 +296,8 @@ class DumpSecrets:
                                 SECURITYFileName = self.__securityHive
 
                             self.__LSASecrets = LSASecrets(SECURITYFileName, bootKey, self.__remoteOps,
-                                                           isRemote=self.__isRemote, history=self.__history)
+                                                           isRemote=self.__isRemote, history=self.__history,
+                                                           systemHive=self.__systemHive)
                             self.__LSASecrets.dumpCachedHashes()
                             if self.__outputFileName is not None:
                                 self.__LSASecrets.exportCached(self.__outputFileName)
@@ -465,7 +466,8 @@ if __name__ == '__main__':
                        help='Shows pwdLastSet attribute for each NTDS.DIT account. Doesn\'t apply to -outputfile data')
     group.add_argument('-user-status', action='store_true', default=False,
                        help='Display whether or not the user is disabled')
-    group.add_argument('-history', action='store_true', help='Dump password history (NTDS and SAM hashes), and LSA secrets OldVal')
+    group.add_argument('-history', action='store_true',
+                       help='Dump password history (NTDS and SAM hashes), LSA secrets OldVal, and previous trust keys')
 
     group = parser.add_argument_group('authentication')
     group.add_argument('-hashes', action="store", metavar="LMHASH:NTHASH", help='NTLM hashes, format is LMHASH:NTHASH')
@@ -483,6 +485,8 @@ if __name__ == '__main__':
     group.add_argument('-target-ip', action='store', metavar="ip address",
                        help='IP Address of the target machine. If omitted it will use whatever was specified as target. '
                             'This is useful when target is the NetBIOS name and you cannot resolve it')
+    group.add_argument('-ldaps', '-use-ldaps', dest='ldaps', action='store_true',
+                       help='Use LDAPS instead of LDAP for directory queries')
 
     if len(sys.argv) == 1:
         parser.print_help()

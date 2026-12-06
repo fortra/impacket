@@ -30,8 +30,6 @@
 #   [X] Add the capability for requesting TGS and output them in JtR/hashcat format
 #
 
-from __future__ import division
-from __future__ import print_function
 import argparse
 import logging
 import sys
@@ -51,6 +49,7 @@ from impacket.krb5.kerberosv5 import getKerberosTGT, getKerberosTGS, RC4_PREFERR
 from impacket.krb5.types import Principal
 from impacket.ldap import ldap, ldapasn1
 from impacket.ntlm import compute_lmhash, compute_nthash
+from impacket import wintime
 
 
 class GetUserSPNs:
@@ -94,6 +93,7 @@ class GetUserSPNs:
         self.__stealth = cmdLineOptions.stealth
         self.__machineOnly = cmdLineOptions.machine_only
         self.__requestMachine = cmdLineOptions.request_machine
+        self.__ldaps = cmdLineOptions.ldaps_flag
 
         if cmdLineOptions.hashes is not None:
             self.__lmhash, self.__nthash = cmdLineOptions.hashes.split(':')
@@ -114,12 +114,6 @@ class GetUserSPNs:
             logging.warning('KDC IP address and hostname will be ignored because of cross-domain targeting.')
             self.__kdcIP = None
             self.__kdcHost = None
-
-    @staticmethod
-    def getUnixTime(t):
-        t -= 116444736000000000
-        t /= 10000000
-        return t
 
     def getTGT(self):
         domain, _, TGT, _ = CCache.parseFile(self.__domain)
@@ -238,7 +232,7 @@ class GetUserSPNs:
             return
 
         # Connect to LDAP
-        ldapConnection = ldap_login(self.__target, self.baseDN, self.__kdcIP, self.__kdcHost, self.__doKerberos, self.__username, self.__password, self.__domain, self.__lmhash, self.__nthash, self.__aesKey, target_domain=self.__targetDomain, fqdn=True)
+        ldapConnection = ldap_login(self.__target, self.baseDN, self.__kdcIP, self.__kdcHost, self.__doKerberos, self.__username, self.__password, self.__domain, self.__lmhash, self.__nthash, self.__aesKey, ldaps_flag=self.__ldaps, target_domain=self.__targetDomain, fqdn=True)
         # updating "self.__target" as it may have changed in the ldap_login processing
         self.__target = ldapConnection._dstHost
 
@@ -325,12 +319,12 @@ class GetUserSPNs:
                         if str(attribute['vals'][0]) == '0':
                             pwdLastSet = '<never>'
                         else:
-                            pwdLastSet = str(datetime.fromtimestamp(self.getUnixTime(int(str(attribute['vals'][0])))))
+                            pwdLastSet = str(wintime.filetime_to_datetime(int(str(attribute['vals'][0]))))
                     elif str(attribute['type']) == 'lastLogon':
                         if str(attribute['vals'][0]) == '0':
                             lastLogon = '<never>'
                         else:
-                            lastLogon = str(datetime.fromtimestamp(self.getUnixTime(int(str(attribute['vals'][0])))))
+                            lastLogon = str(wintime.filetime_to_datetime(int(str(attribute['vals'][0]))))
                     elif str(attribute['type']) == 'servicePrincipalName':
                         for spn in attribute['vals']:
                             SPNs.append(spn.asOctets().decode('utf-8'))
@@ -411,7 +405,7 @@ class GetUserSPNs:
                                                                             lmhash=(self.__lmhash),
                                                                             nthash=(self.__nthash),
                                                                             aesKey=self.__aesKey,
-                                                                            kdcHost=self.__kdcHost,
+                                                                            kdcHost=self.__kdcHost or self.__kdcIP,
                                                                             serverName=username,
                                                                             kerberoast_no_preauth=True)
                     self.outputTGS(tgt, oldSessionKey, sessionKey, username, username, fd)
@@ -500,7 +494,8 @@ if __name__ == '__main__':
     group.add_argument('-dc-host', action='store', metavar='hostname', help='Hostname of the domain controller to use. '
                                                                             'If ommited, the domain part (FQDN) '
                                                                             'specified in the account parameter will be used')
-
+    group.add_argument('-ldaps', '-use-ldaps', dest='ldaps_flag', action='store_true',
+                       help='Use LDAPS instead of LDAP')
     if len(sys.argv) == 1:
         parser.print_help()
         sys.exit(1)
