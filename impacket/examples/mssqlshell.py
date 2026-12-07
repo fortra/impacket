@@ -329,15 +329,18 @@ class SQLSHELL(cmd.Cmd):
             pass
 
     def do_enum_links(self, line):
+        self.sql_query("EXEC sp_linkedservers")
+        self.print_replies()
+        self.sql.printRows()
+        self.sql_query("EXEC sp_helplinkedsrvlogin")
+        self.print_replies()
+        self.sql.printRows()
         try:
-            self.sql_query("SELECT name, provider, data_source, is_rpc_out_enabled "
-                           "FROM sys.servers WHERE is_linked=1")
+            self.sql_query("SELECT name, is_rpc_out_enabled FROM sys.servers WHERE is_linked=1")
             self.print_replies()
             self.sql.printRows()
         except:
-            self.sql_query("EXEC sp_linkedservers")
-            self.print_replies()
-            self.sql.printRows()
+            pass
 
     def do_enable_rpc(self, s):
         """Enable RPC Out for a linked server to allow executing stored procedures remotely."""
