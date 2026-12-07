@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # Impacket - Collection of Python classes for working with network protocols.
 #
-# Copyright Fortra, LLC and its affiliated companies 
+# Copyright Fortra, LLC and its affiliated companies
 #
 # All rights reserved.
 #
@@ -44,6 +44,7 @@ class SQLSHELL(cmd.Cmd):
         self.sql = SQL
         self.show_queries = show_queries
         self.at = []
+        self.link_mode = 'rpc'       # 'rpc' (EXEC AT) or 'openquery' (SELECT FROM OPENQUERY)
         self.set_prompt()
         self.intro = '[!] Press help for extra shell commands'
 
@@ -82,6 +83,7 @@ class SQLSHELL(cmd.Cmd):
     download {from} {to}       - downloads file from the SQLServer host {from} to {to}
     show_query                 - show query
     mask_query                 - mask query
+    link_method {rpc|openquery} - switch linked server method (default: rpc)
     """)
 
     def postcmd(self, stop, line):
@@ -98,7 +100,8 @@ class SQLSHELL(cmd.Cmd):
             at_prompt = ''
             for (at, prefix) in self.at:
                 at_prompt += '>' + at
-            self.prompt = 'SQL %s (%s@%s)> ' % (at_prompt, username_prompt, self.sql.currentDB)
+            mode = 'OQ' if self.link_mode == 'openquery' else 'RPC'
+            self.prompt = 'SQL[%s]%s (%s@%s)> ' % (mode, at_prompt, username_prompt, self.sql.currentDB)
         else:
             self.prompt = 'SQL (%s@%s)> ' % (username_prompt, self.sql.currentDB)
 
@@ -139,11 +142,38 @@ class SQLSHELL(cmd.Cmd):
 
     def sql_query(self, query, show=True):
         if self.at is not None and len(self.at) > 0:
-            for (linked_server, prefix) in self.at[::-1]:
-                query = "EXEC ('" + prefix.replace("'", "''") + query.replace("'", "''") + "') AT " + linked_server
+            if self.link_mode == 'openquery':
+                query = self._wrap_openquery(query, self.at)
+            else:
+                for (linked_server, prefix) in self.at[::-1]:
+                    query = "EXEC ('" + prefix.replace("'", "''") + query.replace("'", "''") + "') AT " + linked_server
         if self.show_queries and show:
             print('[%%] %s' % query)
         return self.sql.sql_query(query)
+
+    def _wrap_openquery(self, query, at):
+        result = query
+        for (linked_server, prefix) in at[::-1]:
+            if prefix:
+                result = prefix + result
+            result = result.replace("'", "''")
+            result = "SELECT * FROM OPENQUERY([%s],'%s')" % (linked_server, result)
+        return result
+
+    def do_link_method(self, s):
+        s = s.strip().lower()
+        if s in ('rpc', 'exec_at', 'exec'):
+            self.link_mode = 'rpc'
+            print('[*] Linked server method: RPC (EXEC AT) - requires RPC Out enabled')
+        elif s in ('openquery', 'oq'):
+            self.link_mode = 'openquery'
+            print('[*] Linked server method: OPENQUERY - no RPC required')
+        elif s == '':
+            mode_str = 'RPC (EXEC AT)' if self.link_mode == 'rpc' else 'OPENQUERY'
+            print('[*] Current method: %s' % mode_str)
+            print('[*] Usage: link_method rpc|openquery')
+        else:
+            print('[!] Unknown method. Use: rpc or openquery')
 
     def do_shell(self, s):
         os.system(s)
@@ -299,12 +329,15 @@ class SQLSHELL(cmd.Cmd):
             pass
 
     def do_enum_links(self, line):
-        self.sql_query("EXEC sp_linkedservers")
-        self.print_replies()
-        self.sql.printRows()
-        self.sql_query("EXEC sp_helplinkedsrvlogin")
-        self.print_replies()
-        self.sql.printRows()
+        try:
+            self.sql_query("SELECT name, provider, data_source, is_rpc_out_enabled "
+                           "FROM sys.servers WHERE is_linked=1")
+            self.print_replies()
+            self.sql.printRows()
+        except:
+            self.sql_query("EXEC sp_linkedservers")
+            self.print_replies()
+            self.sql.printRows()
 
     def do_enable_rpc(self, s):
         """Enable RPC Out for a linked server to allow executing stored procedures remotely."""
