@@ -127,6 +127,56 @@ class SecretsDumpTests(unittest.TestCase):
         self.assertEqual(obj._DumpSecrets__nthash, NTHASH)
 
 
+class TicketerCliTests(unittest.TestCase):
+    """ticketer.py argument validation (CLI level, fail-first verified).
+
+    Pre-fix output for these inputs was a bare unpack/int traceback line:
+      -spn cifs          -> 'list index out of range'
+      -groups ''         -> "invalid literal for int() with base 10: ''"
+      -user-id abc       -> "invalid literal for int() with base 10: 'abc'"
+    """
+
+    BASE = ['-nthash', NTHASH, '-domain-sid', 'S-1-5-21-1-2-3',
+            '-domain', 'corp.local']
+
+    def _run(self, extra):
+        import subprocess
+        examples = os.path.join(os.path.dirname(__file__), '..', 'examples')
+        proc = subprocess.run(
+            [sys.executable, os.path.join(examples, 'ticketer.py'),
+             *self.BASE, *extra, 'baduser'],
+            capture_output=True, text=True, cwd=examples)
+        for artifact in ('baduser.ccache',):
+            try:
+                os.unlink(os.path.join(examples, artifact))
+            except OSError:
+                pass
+        return proc
+
+    def test_spn_without_slash_clear_error(self):
+        proc = self._run(['-spn', 'cifs'])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('service/server', proc.stderr + proc.stdout)
+
+    def test_groups_non_numeric_clear_error(self):
+        proc = self._run(['-groups', 'abc'])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('group ids', proc.stderr + proc.stdout)
+
+    def test_user_id_non_numeric_clear_error(self):
+        proc = self._run(['-user-id', 'abc'])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('user id', proc.stderr + proc.stdout)
+
+    def test_empty_groups_defaults_and_mints_ticket(self):
+        proc = self._run(['-groups', ''])
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+
+    def test_default_invocation_still_works(self):
+        proc = self._run([])
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+
+
 class ExecToolsSweepTests(unittest.TestCase):
     """Every example script normalizes -hashes through parse_hashes."""
 

@@ -99,6 +99,9 @@ class TICKETER:
         self.__requested_ticket_times = None
         if options.spn:
             spn = options.spn.split('/')
+            if len(spn) != 2:
+                logging.error('Invalid -spn format "%s", expected service/server (e.g. cifs/dc01.corp.local)' % options.spn)
+                sys.exit(1)
             self.__service = spn[0]
             self.__server = spn[1]
             if options.keytab is not None:
@@ -206,22 +209,31 @@ class TICKETER:
         kerbdata['HomeDirectoryDrive'] = ''
         kerbdata['LogonCount'] = 500
         kerbdata['BadPasswordCount'] = 0
-        kerbdata['UserId'] = int(self.__options.user_id)
+        try:
+            kerbdata['UserId'] = int(self.__options.user_id)
+        except (TypeError, ValueError):
+            logging.error('Invalid -user-id value "%s", expected a numeric user id' % self.__options.user_id)
+            sys.exit(1)
 
         # Our Golden Well-known groups! :)
-        groups = self.__options.groups.split(',')
+        groups = [group.strip() for group in self.__options.groups.split(',') if group.strip()]
+        try:
+            groups = [int(group) for group in groups]
+        except ValueError:
+            logging.error('Invalid -groups value "%s", expected comma separated numeric group ids' % self.__options.groups)
+            sys.exit(1)
         if len(groups) == 0:
             # PrimaryGroupId must be set, default to 513 (Domain User)
             kerbdata['PrimaryGroupId'] = 513
         else:
             # Using first group as primary group
-            kerbdata['PrimaryGroupId'] = int(groups[0])
+            kerbdata['PrimaryGroupId'] = groups[0]
         kerbdata['GroupCount'] = len(groups)
 
         for group in groups:
             groupMembership = GROUP_MEMBERSHIP()
             groupId = NDRULONG()
-            groupId['Data'] = int(group)
+            groupId['Data'] = group
             groupMembership['RelativeId'] = groupId
             groupMembership['Attributes'] = SE_GROUP_MANDATORY | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED
             kerbdata['GroupIds'].append(groupMembership)
@@ -836,14 +848,19 @@ class TICKETER:
                 validationInfo['Data']['LogonDomainName'] = self.__domain.upper()
                 validationInfo['Data']['EffectiveName'] = self.__target
                 # Our Golden Well-known groups! :)
-                groups = self.__options.groups.split(',')
+                groups = [group.strip() for group in self.__options.groups.split(',') if group.strip()]
+                try:
+                    groups = [int(group) for group in groups]
+                except ValueError:
+                    logging.error('Invalid -groups value "%s", expected comma separated numeric group ids' % self.__options.groups)
+                    sys.exit(1)
                 validationInfo['Data']['GroupIds'] = list()
                 validationInfo['Data']['GroupCount'] = len(groups)
 
                 for group in groups:
                     groupMembership = GROUP_MEMBERSHIP()
                     groupId = NDRULONG()
-                    groupId['Data'] = int(group)
+                    groupId['Data'] = group
                     groupMembership['RelativeId'] = groupId
                     groupMembership['Attributes'] = SE_GROUP_MANDATORY | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED
                     validationInfo['Data']['GroupIds'].append(groupMembership)
