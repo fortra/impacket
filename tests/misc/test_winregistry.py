@@ -9,11 +9,47 @@
 # of the Apache Software License. See the accompanying LICENSE file
 # for more information.
 
+import os
+import shutil
 import unittest
-from contextlib import redirect_stdout
-from io import StringIO
+from contextlib import closing, redirect_stdout
+from io import StringIO, UnsupportedOperation
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from impacket.winregistry import REG_MULTISZ, exportRegistryParser, format_multi_sz, saveRegistryParser
+from impacket.winregistry import REG_BINARY, REG_MULTISZ, exportRegistryParser, format_multi_sz, get_registry_parser, saveRegistryParser
+
+
+class BinaryHiveAccessTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.hive = Path(directory.name) / 'test.hive'
+        # The synthetic hive contains one binary value, \Demo, at the root.
+        shutil.copyfile(Path(__file__).resolve().parents[1] / 'data' / 'winregistry.hive', self.hive)
+        self.addCleanup(self.hive.chmod, 0o600)
+
+    def test_read_only_hive(self):
+        self.hive.chmod(0o444)
+        with closing(get_registry_parser(self.hive, mode='rb')) as registry:
+            self.assertEqual(registry.getValue(r'\Demo'), (REG_BINARY, b'original'))
+            with self.assertRaises(UnsupportedOperation):
+                registry.setValue(r'\Demo', b'modified')
+
+    def test_edit_requires_write_permission_at_open(self):
+        self.hive.chmod(0o444)
+        if os.access(self.hive, os.W_OK):
+            self.skipTest('User can write to read-only files')
+        with self.assertRaises(PermissionError):
+            get_registry_parser(self.hive, mode='r+b')
+
+    def test_explicit_and_default_edit_modes_persist_updates(self):
+        for options, value in (({'mode': 'r+b'}, b'modified'), ({}, b'restored')):
+            with self.subTest(options=options):
+                with closing(get_registry_parser(self.hive, **options)) as registry:
+                    self.assertEqual(registry.setValue(r'\Demo', value), (REG_BINARY, len(value)))
+                with closing(get_registry_parser(self.hive, mode='rb')) as registry:
+                    self.assertEqual(registry.getValue(r'\Demo'), (REG_BINARY, value))
 
 
 class WinRegistryTests(unittest.TestCase):
