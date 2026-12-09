@@ -32,6 +32,8 @@ def generate():
 
 
 def bin_to_string(uuid):
+    if len(uuid) != 16:
+        raise ValueError("Invalid UUID binary length: %d (expected 16 bytes)" % len(uuid))
     uuid1, uuid2, uuid3 = unpack('<LHH', uuid[:8])
     uuid4, uuid5, uuid6 = unpack('>HHL', uuid[8:16])
     return '%08X-%04X-%04X-%04X-%04X%08X' % (uuid1, uuid2, uuid3, uuid4, uuid5, uuid6)
@@ -40,12 +42,16 @@ def bin_to_string(uuid):
 def string_to_bin(uuid):
     # If a UUID in the 00000000000000000000000000000000 format, let's return bytes as is
     if '-' not in uuid:
+        if not re.match(r"^[\dA-Fa-f]{32}$", uuid):
+            raise ValueError("Invalid UUID string: %r" % uuid)
         return binascii.unhexlify(uuid)
 
     # If a UUID in the 00000000-0000-0000-0000-000000000000 format, parse it as Variant 2 UUID
     # The first three components of the UUID are little-endian, and the last two are big-endian
-    matches = re.match(r"([\dA-Fa-f]{8})-([\dA-Fa-f]{4})-([\dA-Fa-f]{4})-([\dA-Fa-f]{4})-([\dA-Fa-f]{4})([\dA-Fa-f]{8})",
+    matches = re.match(r"^([\dA-Fa-f]{8})-([\dA-Fa-f]{4})-([\dA-Fa-f]{4})-([\dA-Fa-f]{4})-([\dA-Fa-f]{4})([\dA-Fa-f]{8})$",
                        uuid)
+    if matches is None:
+        raise ValueError("Invalid UUID string: %r" % uuid)
     (uuid1, uuid2, uuid3, uuid4, uuid5, uuid6) = [int(x, 16) for x in matches.groups()]
     uuid = pack('<LHH', uuid1, uuid2, uuid3)
     uuid += pack('>HHL', uuid4, uuid5, uuid6)
@@ -91,5 +97,10 @@ def string_to_uuidtup(s):
 
 
 def uuidtup_to_string(tup):
-    uuid, (maj, min) = tup
-    return "%s v%d.%d" % (uuid, maj, min)
+    uuid, version = tup
+    if isinstance(version, str):
+        # bin_to_uuidtup() returns the version as a 'major.minor' string
+        maj, min = version.split('.')
+    else:
+        maj, min = version
+    return "%s v%d.%d" % (uuid, int(maj), int(min))

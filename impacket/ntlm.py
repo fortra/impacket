@@ -242,7 +242,7 @@ class AV_PAIRS:
         return len(self.getData())
 
     def __str__(self):
-        return len(self.getData())
+        return str(binascii.hexlify(self.getData()).decode("ascii"))
 
     def fromString(self, data):
         tInfo = data
