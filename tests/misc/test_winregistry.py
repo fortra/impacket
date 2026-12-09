@@ -84,6 +84,17 @@ class WinRegistryTests(unittest.TestCase):
 
         self.assertEqual(output.getvalue(), "NULL\n")
 
+    def test_save_registry_find_key_below_key_without_subkeys_returns_none(self):
+        hive = os.path.join(os.path.dirname(__file__), "..", "data", "secretsdump_local_SYSTEM")
+        registry = saveRegistryParser(hive, mode='rb')
+        try:
+            # 'Select' has no subkeys (OffsetSubKeyLf == -1)
+            self.assertIsNotNone(registry.findKey("Select"))
+            self.assertIsNone(registry.findKey("Select\\Missing"))
+            self.assertIsNone(registry.getValue("Select\\Missing\\default"))
+        finally:
+            registry.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
