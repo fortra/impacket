@@ -451,9 +451,9 @@ if __name__ == '__main__':
     parser.add_argument('-targets', type=argparse.FileType('r'), help='input file with targets system to query info '
                         'from (one per line). If not specified script will run in domain mode.')
     parser.add_argument('-noloop', action='store_true', default=False, help='Stop after the first probe')
-    parser.add_argument('-delay', action='store', default = '10', help='seconds delay between starting each batch probe '
+    parser.add_argument('-delay', action='store', type=int, default = 10, help='seconds delay between starting each batch probe '
                                                                        '(default 10 seconds)')
-    parser.add_argument('-max-connections', action='store', default='1000', help='Max amount of connections to keep '
+    parser.add_argument('-max-connections', action='store', type=int, default=1000, help='Max amount of connections to keep '
                                                                                  'opened (default 1000)')
     parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')

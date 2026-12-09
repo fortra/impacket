@@ -127,6 +127,45 @@ class SecretsDumpTests(unittest.TestCase):
         self.assertEqual(obj._DumpSecrets__nthash, NTHASH)
 
 
+class NumericArgsSweepTests(unittest.TestCase):
+    """Remaining free-form numeric options rejected by argparse.
+
+    Pre-fix these converted with int() deep in the flow and crashed with
+    ValueError (or a cryptic line from the generic handler):
+    esentutl -page, ticketer -duration, netview -delay/-max-connections,
+    mssqlinstance -timeout, wmipersist -timer, services change
+    -service_type/-start_type.
+    """
+
+    CASES = [
+        ('esentutl.py', ['info', '-page', 'abc', 'dummy.ese']),
+        ('ticketer.py', ['-nthash', NTHASH, '-domain-sid', 'S-1-5-21-1-2-3',
+                         '-domain', 'corp.local', '-duration', 'abc', 'baduser']),
+        ('netview.py', ['10.0.0.1', '-delay', 'abc']),
+        ('netview.py', ['10.0.0.1', '-max-connections', 'abc']),
+        ('mssqlinstance.py', ['10.0.0.1', '-timeout', 'abc']),
+        ('wmipersist.py', ['10.0.0.1', 'install', '-timer', 'abc']),
+        ('services.py', ['corp/alice:pw@10.0.0.1', 'change', '-name', 'svc', '-service_type', 'abc']),
+        ('services.py', ['corp/alice:pw@10.0.0.1', 'change', '-name', 'svc', '-start_type', 'abc']),
+    ]
+
+    def test_numeric_args_rejected_by_argparse(self):
+        import subprocess
+        examples = os.path.join(os.path.dirname(__file__), '..', 'examples')
+        for script, argv in self.CASES:
+            with self.subTest(script=script, argv=argv):
+                proc = subprocess.run([sys.executable, os.path.join(examples, script), *argv],
+                                      capture_output=True, text=True, cwd=examples)
+                output = proc.stderr + proc.stdout
+                self.assertEqual(proc.returncode, 2, output)
+                self.assertIn('invalid int value', output)
+                self.assertNotIn('Traceback', output)
+        try:
+            os.unlink(os.path.join(examples, 'baduser.ccache'))
+        except OSError:
+            pass
+
+
 class PortParsingTests(unittest.TestCase):
     """-port must be rejected by argparse, not crash with ValueError.
 

@@ -64,13 +64,13 @@ def main():
     parser.add_argument('databaseFile', action='store', help='ESE to open')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
     parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
-    parser.add_argument('-page', action='store', help='page to open')
+    parser.add_argument('-page', action='store', type=int, help='page to open')
 
     subparsers = parser.add_subparsers(help='actions', dest='action')
 
     # dump page
     dump_parser = subparsers.add_parser('dump', help='dumps an specific page')
-    dump_parser.add_argument('-page', action='store', required=True, help='page to dump')
+    dump_parser.add_argument('-page', action='store', type=int, required=True, help='page to dump')
 
     # info page
     subparsers.add_parser('info', help='dumps the catalog info for the DB')

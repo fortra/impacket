@@ -293,8 +293,8 @@ if __name__ == '__main__':
     create_parser.add_argument('-name', action='store', required=True, help='service name')
     create_parser.add_argument('-display', action='store', required=False, help='display name')
     create_parser.add_argument('-path', action='store', required=False, help='binary path')
-    create_parser.add_argument('-service_type', action='store', required=False, help='service type')
-    create_parser.add_argument('-start_type', action='store', required=False, help='service start type')
+    create_parser.add_argument('-service_type', action='store', type=int, required=False, help='service type')
+    create_parser.add_argument('-start_type', action='store', type=int, required=False, help='service start type')
     create_parser.add_argument('-start_name', action='store', required=False, help='string that specifies the name of '
                                'the account under which the service should run')
     create_parser.add_argument('-password', action='store', required=False, help='string that contains the password of '

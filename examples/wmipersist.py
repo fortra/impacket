@@ -183,7 +183,7 @@ if __name__ == '__main__':
                                                                                          'script you want to run')
     install_parser.add_argument('-filter', action='store', required=False, help='the WQL filter string that will trigger'
                                                                                 ' the script')
-    install_parser.add_argument('-timer', action='store', required=False, help='the amount of milliseconds after the'
+    install_parser.add_argument('-timer', action='store', type=int, required=False, help='the amount of milliseconds after the'
                                                                                ' script will be triggered')
 
     # A stop command

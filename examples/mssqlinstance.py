@@ -33,7 +33,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(add_help = True, description = "Asks the remote host for its running MSSQL Instances.")
 
     parser.add_argument('host', action='store', help='target host')
-    parser.add_argument('-timeout', action='store', default='5', help='timeout to wait for an answer')
+    parser.add_argument('-timeout', action='store', type=int, default=5, help='timeout to wait for an answer')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
     parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
 
