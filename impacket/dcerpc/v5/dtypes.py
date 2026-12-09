@@ -16,7 +16,6 @@
 #
 
 from struct import pack, unpack
-from six import binary_type
 
 from impacket.dcerpc.v5.ndr import NDRULONG, NDRUHYPER, NDRSHORT, NDRLONG, NDRPOINTER, NDRUniConformantArray, \
     NDRUniFixedArray, NDR, NDRHYPER, NDRSMALL, NDRPOINTERNULL, NDRSTRUCT, \
@@ -109,7 +108,7 @@ class STR(NDRSTRUCT):
 
     def __setitem__(self, key, value):
         if key == 'Data':
-            if not isinstance(value, binary_type):
+            if not isinstance(value, bytes):
                 self.fields[key] = value.encode('utf-8')
             else:
                 # If it is bytes, then we assume it is a raw buffer.

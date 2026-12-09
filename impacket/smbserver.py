@@ -25,6 +25,7 @@
 # estamos en la B
 
 import calendar
+import configparser
 import socket
 import time
 import datetime
@@ -48,7 +49,7 @@ from binascii import unhexlify, hexlify, a2b_hex
 from impacket.dcerpc.v5 import epm, nrpc, transport
 from impacket.dcerpc.v5 import rpcrt
 from six import b, ensure_str
-from six.moves import configparser, socketserver
+from six.moves import socketserver
 from pyasn1.codec.der import encoder, decoder
 
 # For signing and session encryption

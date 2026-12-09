@@ -20,7 +20,7 @@ warnings.warn(
 
 import math
 import array
-from six.moves import xrange, reduce
+from six.moves import reduce
 
 from pcapy import lookupdev, open_live
 from impacket.ImpactPacket import UDP, TCPOption, Data, TCP, IP, ICMP, Ethernet
@@ -1371,7 +1371,7 @@ class nmap1_seq_container(os_id_test):
         ipid_diffs = array.array('H', [0] * (self.seq_num_responses - 1))
 
         null_ipids = 1
-        for i in xrange(1, self.seq_num_responses):
+        for i in range(1, self.seq_num_responses):
             prev_ipid = self.seq_responses[i-1].get_ipid()
             cur_ipid = self.seq_responses[i].get_ipid()
 
@@ -1389,7 +1389,7 @@ class nmap1_seq_container(os_id_test):
         # If any diff is > 1000, set to random, if 0, set to constant.
         # If any of the diffs are 1, or all are less than 9, set to incremental.
 
-        for i in xrange(0, self.seq_num_responses - 1):
+        for i in range(0, self.seq_num_responses - 1):
             if ipid_diffs[i] > 1000:
                 return nmap1_seq.IPID_SEQ_RPI
             if ipid_diffs[i] == 0:
@@ -1397,7 +1397,7 @@ class nmap1_seq_container(os_id_test):
 
         is_incremental = 1 # All diferences are less than 9
         is_ms = 1 # All diferences are multiples of 256
-        for i in xrange(0, self.seq_num_responses - 1):
+        for i in range(0, self.seq_num_responses - 1):
             if ipid_diffs[i] == 1:
                 return nmap1_seq.IPID_SEQ_INCR
             if is_ms and ipid_diffs[i] < 2560 and (ipid_diffs[i] % 256) != 0:
@@ -1424,7 +1424,7 @@ class nmap1_seq_container(os_id_test):
         # 5) Same with ~100/s.
 
         avg_freq = 0.0
-        for i in xrange(0, self.seq_num_responses - 1):
+        for i in range(0, self.seq_num_responses - 1):
             dhz = self.ts_diffs[i] / self.time_diffs[i]
             avg_freq += dhz / (self.seq_num_responses - 1)
 
@@ -1446,7 +1446,7 @@ class nmap1_seq_container(os_id_test):
 
         if 0 != self.seq_gcd:
             map(lambda x, gcd = self.seq_gcd: x / gcd, self.seq_diffs)
-            for i in xrange(0, self.seq_num_responses - 1):
+            for i in range(0, self.seq_num_responses - 1):
                 if abs(self.seq_responses[i+1].get_seq() - self.seq_responses[i].get_seq()) > 50000000:
                     seqclass = nmap1_seq.SEQ_TR;
                     self.index = 9999999
@@ -1567,7 +1567,7 @@ class nmap2_seq_container(os_id_test):
 
         # Random and zero
         null_ipids = 1
-        for i in xrange(1, self.seq_num_responses):
+        for i in range(1, self.seq_num_responses):
             prev_ipid = self.seq_responses[i-1].get_ipid()
             cur_ipid = self.seq_responses[i].get_ipid()
 
@@ -1589,7 +1589,7 @@ class nmap2_seq_container(os_id_test):
 
         # Constant
         all_zero = 1
-        for i in xrange(0, self.seq_num_responses - 1):
+        for i in range(0, self.seq_num_responses - 1):
             if ipid_diffs[i] != 0: 
                 all_zero = 0
                 break
@@ -1599,7 +1599,7 @@ class nmap2_seq_container(os_id_test):
             return
 
         # Random positive increments
-        for i in xrange(0, self.seq_num_responses - 1):
+        for i in range(0, self.seq_num_responses - 1):
             if ipid_diffs[i] > 1000 and \
                ((ipid_diffs[i] % 256 != 0) or \
                 ((ipid_diffs[i] % 256 == 0) and (ipid_diffs[i] >= 25600))):
@@ -1609,7 +1609,7 @@ class nmap2_seq_container(os_id_test):
         # Broken Increment and Incremental
         is_incremental = 1 # All diferences are less than 10
         is_ms = 1 # All diferences are multiples of 256 and no greater than 5120
-        for i in xrange(0, self.seq_num_responses - 1):
+        for i in range(0, self.seq_num_responses - 1):
             if is_ms and ((ipid_diffs[i] > 5120) or (ipid_diffs[i] % 256) != 0): 
                 is_ms = 0
             if is_incremental and ipid_diffs[i] > 9: 
@@ -1642,7 +1642,7 @@ class nmap2_seq_container(os_id_test):
             return
 
         avg_freq = 0.0
-        for i in xrange(0, self.seq_num_responses - 1):
+        for i in range(0, self.seq_num_responses - 1):
             dhz = self.ts_diffs[i] / self.time_diffs[i]
             avg_freq += dhz / (self.seq_num_responses - 1)
 
@@ -1662,7 +1662,7 @@ class nmap2_seq_container(os_id_test):
         seq_gcd = reduce(my_gcd, self.seq_diffs)
 
         seq_avg_rate = 0.0
-        for i in xrange(0, self.seq_num_responses - 1):
+        for i in range(0, self.seq_num_responses - 1):
             seq_avg_rate += self.seq_diffs[i] / self.time_diffs[i]
         seq_avg_rate /= (self.seq_num_responses - 1)
 
@@ -1679,7 +1679,7 @@ class nmap2_seq_container(os_id_test):
             if seq_gcd > 9:
                 div_gcd = seq_gcd
 
-            for i in xrange(0, self.seq_num_responses - 1):
+            for i in range(0, self.seq_num_responses - 1):
                 rtmp = (self.seq_diffs[i] / self.time_diffs[i]) / div_gcd - \
                        seq_avg_rate / div_gcd
                 seq_stddev += rtmp * rtmp
@@ -1711,7 +1711,7 @@ class nmap2_ops_container(os_id_test):
             self.add_result('R', 'N')
             return
 
-        for i in xrange(0, self.seq_num_responses):
+        for i in range(0, self.seq_num_responses):
             tests = nmap2_tcp_tests(self.seq_responses[i].get_ip(),
                                     self.seq_responses[i].get_tcp(),
                                     0,
@@ -1739,7 +1739,7 @@ class nmap2_win_container(os_id_test):
             self.add_result('R', 'N')
             return
 
-        for i in xrange(0, self.seq_num_responses):
+        for i in range(0, self.seq_num_responses):
             tests = nmap2_tcp_tests(self.seq_responses[i].get_ip(),
                                     self.seq_responses[i].get_tcp(),
                                     0,

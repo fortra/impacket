@@ -28,7 +28,6 @@ import struct
 import socket
 from binascii import unhexlify
 import random
-import six
 
 from cryptography.hazmat.primitives.serialization import pkcs12
 from pyasn1.codec.ber import encoder, decoder
@@ -707,8 +706,8 @@ class LDAPConnection:
     def search(self, searchBase=None, scope=None, derefAliases=None, sizeLimit=0, timeLimit=0, typesOnly=False,
                searchFilter='(objectClass=*)', attributes=None, searchControls=None, perRecordCallback=None):
 
-        if not isinstance(searchFilter, six.text_type):
-            raise LDAPFilterInvalidException("searchFilter must be %s, got %s" % (six.text_type, type(searchFilter)))
+        if not isinstance(searchFilter, str):
+            raise LDAPFilterInvalidException("searchFilter must be %s, got %s" % (str, type(searchFilter)))
 
         if searchBase is None:
             searchBase = self._baseDN

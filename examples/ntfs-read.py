@@ -31,7 +31,6 @@ import struct
 import argparse
 import cmd
 import ntpath
-from six import text_type
 from datetime import datetime
 from impacket.examples import logger
 from impacket import version
@@ -1100,7 +1099,7 @@ class INODE:
                     return fn['FileName'].decode('utf-16le').upper()
             return None
 
-        toSearch = text_type(fileName.upper())
+        toSearch = str(fileName.upper())
 
         if INDEX_ROOT in self.Attributes:
             ir = self.Attributes[INDEX_ROOT]
