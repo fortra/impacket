@@ -3676,7 +3676,7 @@ def hRpcShadow2(dce, TargetSessionId, eRequestControl, eRequestPermission, cchIn
         request['eRequestControl'] = eRequestControl
         request['eRequestPermission'] = eRequestPermission
         request['cchInvitation'] = cchInvitation
-        return dce.request(request, checkError=False)
+        return dce.request(request)
 
 ################################################################################
 # Initialization Classes and Helper classes
