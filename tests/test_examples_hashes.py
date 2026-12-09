@@ -127,5 +127,48 @@ class SecretsDumpTests(unittest.TestCase):
         self.assertEqual(obj._DumpSecrets__nthash, NTHASH)
 
 
+class ExecToolsSweepTests(unittest.TestCase):
+    """Every example script normalizes -hashes through parse_hashes."""
+
+    EXAMPLES = [
+        'GetADComputers.py', 'GetADUsers.py', 'GetLAPSPassword.py',
+        'GetUserSPNs.py', 'addcomputer.py', 'atexec.py', 'attrib.py',
+        'badsuccessor.py', 'dcomexec.py', 'dpapi.py', 'dpapidump.py',
+        'exchanger.py', 'filetime.py', 'findDelegation.py', 'getST.py',
+        'getTGT.py', 'goldenPac.py', 'keylistattack.py', 'lookupsid.py',
+        'machine_role.py', 'mimikatz.py', 'net.py', 'netview.py',
+        'psexec.py', 'raiseChild.py', 'rdp_check.py', 'reg.py',
+        'regsecrets.py', 'rpcdump.py', 'rpcmap.py', 'sambaPipe.py',
+        'samrdump.py', 'services.py', 'smbclient.py', 'smbexec.py',
+        'smbserver.py', 'ticketer.py', 'tstool.py', 'wmiexec.py',
+        'wmipersist.py', 'wmiquery.py',
+    ]
+
+    def _examples_dir(self):
+        return os.path.join(os.path.dirname(__file__), '..', 'examples')
+
+    def test_no_raw_hash_split_remains(self):
+        for fname in self.EXAMPLES:
+            with open(os.path.join(self._examples_dir(), fname)) as f:
+                self.assertNotIn("hashes.split(':')", f.read(), fname)
+
+    def test_all_use_parse_hashes(self):
+        for fname in self.EXAMPLES:
+            with open(os.path.join(self._examples_dir(), fname)) as f:
+                self.assertIn('parse_hashes(', f.read(), fname)
+
+    def test_psexec_bare_nthash(self):
+        from psexec import PSEXEC
+        obj = PSEXEC('', None, None, None, hashes=NTHASH)
+        self.assertEqual(obj._PSEXEC__lmhash, EMPTY_LM_HASH)
+        self.assertEqual(obj._PSEXEC__nthash, NTHASH)
+
+    def test_wmiexec_bare_nthash(self):
+        from wmiexec import WMIEXEC
+        obj = WMIEXEC(hashes=NTHASH)
+        self.assertEqual(obj._WMIEXEC__lmhash, EMPTY_LM_HASH)
+        self.assertEqual(obj._WMIEXEC__nthash, NTHASH)
+
+
 if __name__ == '__main__':
     unittest.main()

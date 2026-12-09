@@ -35,7 +35,7 @@ from impacket.dcerpc.v5 import tsch, transport
 from impacket.dcerpc.v5.dtypes import NULL
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_GSS_NEGOTIATE, \
     RPC_C_AUTHN_LEVEL_PKT_PRIVACY
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.krb5.keytab import Keytab
 
 CODEC = sys.stdout.encoding
@@ -59,7 +59,7 @@ class TSCH_EXEC:
         self.sessionId = sessionId
 
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
     def play(self, addr):
         stringbinding = r'ncacn_np:%s[\pipe\atsvc]' % addr

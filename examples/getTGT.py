@@ -27,7 +27,7 @@ from binascii import unhexlify
 
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity
+from impacket.examples.utils import parse_identity, parse_hashes
 from impacket.krb5.kerberosv5 import getKerberosTGT
 from impacket.krb5 import constants
 from impacket.krb5.pkinit import DH_GROUPS, EC_CURVES, PKINITCredentials, PKINITError, readCertificates
@@ -72,7 +72,7 @@ class GETTGT:
         self.__service = options.service
         self.__certificate = certificate
         if options.hashes is not None:
-            self.__lmhash, self.__nthash = options.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(options.hashes)
 
     def saveTicket(self, ticket, sessionKey):
         logging.info('Saving ticket in %s' % (self.__user + '.ccache'))

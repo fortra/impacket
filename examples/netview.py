@@ -59,7 +59,7 @@ from queue import Queue
 from time import sleep
 
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity
+from impacket.examples.utils import parse_identity, parse_hashes
 from impacket import version
 from impacket.smbconnection import SessionError
 from impacket.dcerpc.v5 import transport, wkst, srvs, samr
@@ -126,7 +126,7 @@ class USERENUM:
         self.__targetsThread = None
         self.__maxConnections = int(options.max_connections)
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
     def getDomainMachines(self):
         if self.__kdcHost is not None:

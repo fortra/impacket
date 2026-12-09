@@ -25,7 +25,7 @@ import argparse
 import codecs
 
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket import version
 from impacket.dcerpc.v5 import transport, lsat, lsad
 from impacket.dcerpc.v5.samr import SID_NAME_USE
@@ -52,7 +52,7 @@ class LSALookupSid:
         self.__domain_sids = domain_sids
         self.__doKerberos = use_kerberos
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
     def dump(self, remoteName, remoteHost):
 

@@ -28,7 +28,7 @@ from io import BytesIO
 
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 
 from impacket.dcerpc.v5.dtypes import NULL
 from impacket.dcerpc.v5.dcom import wmi
@@ -75,7 +75,7 @@ class DumpCreds:
         self.__throttle = options.throttle
 
         if options.hashes is not None:
-            self.__lmhash, self.__nthash = options.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(options.hashes)
 
     def connect(self):
         self.__smbConnection = SMBConnection(self.__remoteName, self.__remoteHost)
@@ -482,7 +482,7 @@ if __name__ == '__main__':
         options.k = True
 
     if options.hashes is not None:
-        lmhash, nthash = options.hashes.split(':')
+        lmhash, nthash = parse_hashes(options.hashes)
     else:
         lmhash = ''
         nthash = ''

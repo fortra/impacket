@@ -41,7 +41,7 @@ from datetime import datetime
 
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.dcerpc.v5 import transport, samr, lsad, lsat
 from impacket.smbconnection import SMBConnection
 
@@ -350,7 +350,7 @@ class Net:
         self.__smbConnection = None
 
         if options.hashes is not None:
-            self.__lmhash, self.__nthash = options.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(options.hashes)
 
     def connect(self, remoteName, remoteHost):
         self.__smbConnection = SMBConnection(remoteName, remoteHost, sess_port=int(self.__options.port))
@@ -574,7 +574,7 @@ if __name__ == '__main__':
         options.k = True
 
     if options.hashes is not None:
-        lmhash, nthash = options.hashes.split(':')
+        lmhash, nthash = parse_hashes(options.hashes)
     else:
         lmhash = ''
         nthash = ''

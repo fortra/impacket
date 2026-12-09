@@ -24,7 +24,7 @@ import ntpath
 from dataclasses import dataclass
 
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket import version
 from impacket import smbconnection
 from impacket.nmb import SMB_SESSION_PORT
@@ -276,7 +276,7 @@ def main():
         options.k = True
 
     if options.hashes is not None:
-        lmhash, nthash = options.hashes.split(':')
+        lmhash, nthash = parse_hashes(options.hashes)
     else:
         lmhash = ''
         nthash = ''

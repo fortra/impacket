@@ -34,7 +34,7 @@ import ntpath
 from base64 import b64encode
 
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket import version
 from impacket.smbconnection import SMBConnection, SMB_DIALECT, SMB2_DIALECT_002, SMB2_DIALECT_21
 from impacket.dcerpc.v5.dcomrt import DCOMConnection, COMVERSION
@@ -64,7 +64,7 @@ class WMIEXEC:
         self.__shell_type = shell_type
         self.shell = None
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
     def run(self, addr, silentCommand=False):
         if self.__noOutput is False and silentCommand is False:

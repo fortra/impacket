@@ -25,7 +25,7 @@
 from struct import pack, unpack
 
 from impacket.examples import logger
-from impacket.examples.utils import parse_target, get_connected_socket
+from impacket.examples.utils import parse_target, get_connected_socket, parse_hashes
 from impacket.structure import Structure
 from impacket.spnego import GSSAPI, ASN1_SEQUENCE, ASN1_OCTET_STRING, asn1decode, asn1encode
 
@@ -366,7 +366,7 @@ if __name__ == '__main__':
     def check_rdp(host, username, password, domain, hashes=None, ipv6=False):
 
        if hashes is not None:
-           lmhash, nthash = hashes.split(':')
+           lmhash, nthash = parse_hashes(hashes)
            lmhash = a2b_hex(lmhash)
            nthash = a2b_hex(nthash)
 

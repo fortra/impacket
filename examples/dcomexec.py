@@ -54,7 +54,7 @@ from impacket.dcerpc.v5.dcomrt import OBJREF, FLAGS_OBJREF_CUSTOM, OBJREF_CUSTOM
     IRemUnknown2, INTERFACE
 from impacket.dcerpc.v5.dtypes import NULL
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.smbconnection import SMBConnection, SMB_DIALECT, SMB2_DIALECT_002, SMB2_DIALECT_21
 from impacket.krb5.keytab import Keytab
 
@@ -79,7 +79,7 @@ class DCOMEXEC:
         self.__shell_type = shell_type
         self.shell = None
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
     def getInterface(self, interface, resp):
         # Now let's parse the answer and build an Interface instance

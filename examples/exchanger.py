@@ -36,7 +36,7 @@ from six import PY3
 from impacket import uuid, version
 from impacket.http import AUTH_BASIC
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.structure import parse_bitmask
 from impacket.dcerpc.v5 import transport, nspi
 from impacket.mapi_constants import PR_CONTAINER_FLAGS_VALUES, MAPI_PROPERTIES
@@ -97,7 +97,7 @@ class Exchanger:
         self._nthash = ''
 
         if hashes is not None:
-            self._lmhash, self._nthash = hashes.split(':')
+            self._lmhash, self._nthash = parse_hashes(hashes)
 
     def set_extended_output(self, output_mode):
         self._extended_output = output_mode

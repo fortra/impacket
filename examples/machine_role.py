@@ -26,7 +26,7 @@ import logging
 import argparse
 
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket import version
 from impacket.uuid import bin_to_string
 from impacket.dcerpc.v5 import transport, dssp
@@ -61,7 +61,7 @@ class MachineRole:
         self.__port = port
 
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
     def print_info(self, remoteName, remoteHost):
         try:

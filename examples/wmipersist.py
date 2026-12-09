@@ -54,7 +54,7 @@ import argparse
 import logging
 
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket import version
 from impacket.dcerpc.v5.dcomrt import DCOMConnection, COMVERSION
 from impacket.dcerpc.v5.dcom import wmi
@@ -70,7 +70,7 @@ class WMIPERSISTENCE:
         self.__lmhash = ''
         self.__nthash = ''
         if options.hashes is not None:
-            self.__lmhash, self.__nthash = options.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(options.hashes)
 
     @staticmethod
     def checkError(banner, resp):

@@ -86,6 +86,7 @@ from impacket.krb5.crypto import _HMACMD5, _AES256CTS, string_to_key
 from impacket.krb5.kerberosv5 import sendReceive
 from impacket.krb5.types import Ticket
 from impacket.winregistry import hexdump
+from impacket.examples.utils import parse_hashes
 
 class TICKETER:
     def __init__(self, target, password, domain, options):
@@ -401,7 +402,7 @@ class TICKETER:
                 logging.info('Requesting TGT/TGS to target domain to use as basis')
 
             if self.__options.hashes is not None:
-                lmhash, nthash = self.__options.hashes.split(':')
+                lmhash, nthash = parse_hashes(self.__options.hashes)
             else:
                 lmhash = ''
                 nthash = ''

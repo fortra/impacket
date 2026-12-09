@@ -89,7 +89,7 @@ from impacket.dcerpc.v5.samr import NULL, GROUP_MEMBERSHIP, SE_GROUP_MANDATORY, 
 from pyasn1.codec.der import decoder, encoder
 from pyasn1.type.univ import noValue
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity
+from impacket.examples.utils import parse_identity, parse_hashes
 from impacket.ntlm import LMOWFv1, NTOWFv1
 from impacket.dcerpc.v5.dtypes import RPC_SID, MAXIMUM_ALLOWED
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_AUTHN_GSS_NEGOTIATE
@@ -480,7 +480,7 @@ class RAISECHILD:
         self.__kdcHost = None
 
         if options.hashes is not None:
-            lmhash, nthash = options.hashes.split(':')
+            lmhash, nthash = parse_hashes(options.hashes)
             self.__creds['lmhash'] = unhexlify(lmhash)
             self.__creds['nthash'] = unhexlify(nthash)
 

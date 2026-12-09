@@ -29,7 +29,7 @@ from impacket.dcerpc.v5.gkdi import MSRPC_UUID_GKDI, GkdiGetKey, GroupKeyEnvelop
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_INTEGRITY, RPC_C_AUTHN_LEVEL_PKT_PRIVACY
 from impacket.dpapi_ng import EncryptedPasswordBlob, KeyIdentifier, compute_kek, create_sd, decrypt_plaintext, unwrap_cek
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity, ldap_login
+from impacket.examples.utils import parse_identity, ldap_login, parse_hashes
 from impacket.ldap import ldap, ldapasn1
 from impacket import wintime
 from pyasn1.codec.der import decoder
@@ -80,7 +80,7 @@ class GetLAPSPassword:
         self.__KDSCache = {}
 
         if cmdLineOptions.hashes is not None:
-            self.__lmhash, self.__nthash = cmdLineOptions.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(cmdLineOptions.hashes)
 
         # Create the baseDN
         domainParts = self.__domain.split('.')
