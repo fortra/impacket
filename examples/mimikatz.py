@@ -30,7 +30,7 @@ from impacket.dcerpc.v5 import epm, mimilib
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_AUTHN_GSS_NEGOTIATE
 from impacket.dcerpc.v5.transport import DCERPCTransportFactory
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 
 try:
     from Cryptodome.Cipher import ARC4
@@ -164,7 +164,7 @@ def main():
         options.k = True
 
     if options.hashes is not None:
-        lmhash, nthash = options.hashes.split(':')
+        lmhash, nthash = parse_hashes(options.hashes)
     else:
         lmhash = ''
         nthash = ''

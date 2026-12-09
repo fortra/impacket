@@ -58,7 +58,7 @@ import sys
 
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.smbconnection import SMBConnection
 from impacket.ldap.ldap import LDAPConnection, LDAPSessionError
 
@@ -124,7 +124,7 @@ class DumpSecrets:
         self.__options = options
 
         if options.hashes is not None:
-            self.__lmhash, self.__nthash = options.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(options.hashes)
 
     def connect(self):
         self.__smbConnection = SMBConnection(self.__remoteName, self.__remoteHost)

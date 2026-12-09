@@ -32,7 +32,7 @@ from datetime import datetime
 from impacket import version
 from impacket.dcerpc.v5.samr import UF_ACCOUNTDISABLE
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity, ldap_login
+from impacket.examples.utils import parse_identity, ldap_login, parse_hashes
 from impacket.ldap import ldap, ldapasn1
 from impacket import wintime
 
@@ -54,7 +54,7 @@ class GetADUsers:
         self.__requestUser = cmdLineOptions.user
         self.__all = cmdLineOptions.all
         if cmdLineOptions.hashes is not None:
-            self.__lmhash, self.__nthash = cmdLineOptions.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(cmdLineOptions.hashes)
 
         # Create the baseDN
         domainParts = self.__domain.split('.')

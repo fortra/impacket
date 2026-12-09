@@ -23,7 +23,7 @@ import sys
 import logging
 import argparse
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.examples.smbclient import MiniImpacketShell
 from impacket import version
 from impacket.smbconnection import SMBConnection
@@ -90,7 +90,7 @@ def main():
         options.k = True
 
     if options.hashes is not None:
-        lmhash, nthash = options.hashes.split(':')
+        lmhash, nthash = parse_hashes(options.hashes)
     else:
         lmhash = ''
         nthash = ''

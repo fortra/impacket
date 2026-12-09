@@ -39,7 +39,7 @@ from struct import unpack
 from impacket import version
 from impacket.dcerpc.v5 import transport, rrp, scmr, rpcrt
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.system_errors import ERROR_NO_MORE_ITEMS
 from impacket.structure import hexdump
 from impacket.winregistry import format_multi_sz
@@ -156,7 +156,7 @@ class RegHandler:
                             5: 'REG_DWORD_BIG_ENDIAN', 6: 'REG_LINK', 7: 'REG_MULTI_SZ', 11: 'REG_QWORD'}
 
         if options.hashes is not None:
-            self.__lmhash, self.__nthash = options.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(options.hashes)
 
     def connect(self, remoteName, remoteHost):
         self.__smbConnection = SMBConnection(remoteName, remoteHost, sess_port=int(self.__options.port))

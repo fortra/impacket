@@ -38,7 +38,7 @@ from os import path
 
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.nt_errors import STATUS_SUCCESS
 from impacket.smb import FILE_OPEN, SMB_DIALECT, SMB, SMBCommand, SMBNtCreateAndX_Parameters, SMBNtCreateAndX_Data, \
     FILE_READ_DATA, FILE_SHARE_READ, FILE_NON_DIRECTORY_FILE, FILE_WRITE_DATA, FILE_DIRECTORY_FILE
@@ -257,7 +257,7 @@ if __name__ == '__main__':
         options.k = True
 
     if options.hashes is not None:
-        lmhash, nthash = options.hashes.split(':')
+        lmhash, nthash = parse_hashes(options.hashes)
     else:
         lmhash = ''
         nthash = ''

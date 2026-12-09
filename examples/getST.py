@@ -65,7 +65,7 @@ from pyasn1.type import tag
 
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity
+from impacket.examples.utils import parse_identity, parse_hashes
 from impacket.krb5 import constants, types, crypto, ccache
 from impacket.krb5.asn1 import AP_REQ, AS_REP, TGS_REQ, Authenticator, TGS_REP, seq_set, seq_set_iter, PA_FOR_USER_ENC, \
     Ticket as TicketAsn1, EncTGSRepPart, PA_PAC_OPTIONS, EncTicketPart, S4UUserID, PA_S4U_X509_USER, KERB_DMSA_KEY_PACKAGE
@@ -94,7 +94,7 @@ class GETST:
         self.__saveFileName = None
         self.__no_s4u2proxy = options.no_s4u2proxy
         if options.hashes is not None:
-            self.__lmhash, self.__nthash = options.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(options.hashes)
 
     def saveTicket(self, ticket, sessionKey):
         ccache = CCache()

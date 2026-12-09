@@ -28,7 +28,7 @@ import sys
 from impacket import version
 from impacket.dcerpc.v5.samr import UF_ACCOUNTDISABLE, UF_TRUSTED_FOR_DELEGATION, UF_TRUSTED_TO_AUTHENTICATE_FOR_DELEGATION
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity, ldap_login
+from impacket.examples.utils import parse_identity, ldap_login, parse_hashes
 from impacket.ldap import ldap, ldapasn1
 from impacket.ldap import ldaptypes
 
@@ -90,7 +90,7 @@ class FindDelegation:
         self.__requestUser = cmdLineOptions.user
         self.__disabled = cmdLineOptions.disabled
         if cmdLineOptions.hashes is not None:
-            self.__lmhash, self.__nthash = cmdLineOptions.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(cmdLineOptions.hashes)
 
         # Create the baseDN
         domainParts = self.__targetDomain.split('.')

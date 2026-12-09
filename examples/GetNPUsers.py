@@ -39,7 +39,7 @@ from pyasn1.type.univ import noValue
 from impacket import version
 from impacket.dcerpc.v5.samr import UF_ACCOUNTDISABLE, UF_DONT_REQUIRE_PREAUTH
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity, ldap_login
+from impacket.examples.utils import parse_identity, parse_hashes, ldap_login
 from impacket.krb5 import constants
 from impacket.krb5.asn1 import AS_REQ, KERB_PA_PAC_REQUEST, KRB_ERROR, AS_REP, seq_set, seq_set_iter
 from impacket.krb5.kerberosv5 import sendReceive, KerberosError
@@ -85,7 +85,7 @@ class GetUserNoPreAuth:
         self.__kdcHost = cmdLineOptions.dc_host
         self.__ldaps = cmdLineOptions.ldaps
         if cmdLineOptions.hashes is not None:
-            self.__lmhash, self.__nthash = cmdLineOptions.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(cmdLineOptions.hashes)
 
         # Create the baseDN
         domainParts = self.__domain.split('.')

@@ -37,7 +37,7 @@ from impacket.smbconnection import SMBConnection
 from impacket.dcerpc.v5 import transport
 from impacket.structure import Structure
 from impacket.examples import remcomsvc, serviceinstall
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.krb5.keytab import Keytab
 
 CODEC = sys.stdout.encoding
@@ -84,7 +84,7 @@ class PSEXEC:
         self.__serviceName = serviceName
         self.__remoteBinaryName = remoteBinaryName
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
     def run(self, remoteName, remoteHost):
         stringbinding = r'ncacn_np:%s[\pipe\svcctl]' % remoteName

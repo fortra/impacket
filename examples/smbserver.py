@@ -23,6 +23,7 @@ import logging
 from impacket.examples import logger
 from impacket import smbserver, version
 from impacket.ntlm import compute_lmhash, compute_nthash
+from impacket.examples.utils import parse_hashes
 
 if __name__ == '__main__':
 
@@ -104,7 +105,7 @@ if __name__ == '__main__':
             lmhash = compute_lmhash(options.password)
             nthash = compute_nthash(options.password)
         else:
-            lmhash, nthash = options.hashes.split(':')
+            lmhash, nthash = parse_hashes(options.hashes)
 
         server.addCredential(options.username, 0, lmhash, nthash)
 

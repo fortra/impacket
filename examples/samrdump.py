@@ -27,7 +27,7 @@ import codecs
 
 from datetime import datetime
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket import version
 from impacket.nt_errors import STATUS_MORE_ENTRIES
 from impacket.dcerpc.v5 import transport, samr
@@ -53,7 +53,7 @@ class SAMRDump:
         self.__csvOutput = csvOutput
 
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
     def dump(self, remoteName, remoteHost):
         """Dumps the list of users and shares registered present at

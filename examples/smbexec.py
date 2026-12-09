@@ -49,7 +49,7 @@ from threading import Thread
 from base64 import b64encode
 
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket import version, smbserver
 from impacket.dcerpc.v5 import transport, scmr
 from impacket.krb5.keytab import Keytab
@@ -131,7 +131,7 @@ class CMDEXEC:
         self.__shell_type = shell_type
         self.shell = None
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
         if serviceName is None:
             self.__serviceName = ''.join([random.choice(string.ascii_letters) for i in range(8)])

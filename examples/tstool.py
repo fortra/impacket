@@ -40,7 +40,7 @@ from struct import unpack
 
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.smbconnection import SMBConnection
 from impacket import LOG
 from impacket.dcerpc.v5 import transport, lsat, lsad
@@ -71,7 +71,7 @@ class TSHandler:
         self.__smbConnection = None
 
         if options.hashes is not None:
-            self.__lmhash, self.__nthash = options.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(options.hashes)
 
     def connect(self, remoteName, remoteHost):
         self.remoteName = remoteName

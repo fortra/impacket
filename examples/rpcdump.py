@@ -26,7 +26,7 @@ import argparse
 
 from impacket.http import AUTH_NTLM
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket import uuid, version
 from impacket.dcerpc.v5 import transport, epm
 from impacket.dcerpc.v5.rpch import RPC_PROXY_INVALID_RPC_PORT_ERR, \
@@ -51,7 +51,7 @@ class RPCDump:
         self.__port = port
         self.__stringbinding = '' 
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
     def dump(self, remoteName, remoteHost):
         """Dumps the list of endpoints registered with the mapper

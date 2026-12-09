@@ -24,7 +24,7 @@ import sys
 
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import (parse_identity, parse_target, ldap_login,
+from impacket.examples.utils import (parse_hashes, parse_identity, parse_target, ldap_login,
                                       ldap_value_to_bytes, as_string, as_sid_string,
                                       search_entries)
 from impacket.ldap import ldap, ldapasn1, ldaptypes
@@ -727,7 +727,7 @@ if __name__ == '__main__':
         lmhash = ''
         nthash = ''
         if options.hashes is not None:
-            lmhash, nthash = options.hashes.split(':')
+            lmhash, nthash = parse_hashes(options.hashes)
             if lmhash == '':
                 lmhash = 'AAD3B435B51404EEAAD3B435B51404EE' 
         

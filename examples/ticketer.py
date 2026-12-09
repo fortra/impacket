@@ -86,6 +86,7 @@ from impacket.krb5.crypto import _HMACMD5, _AES256CTS, string_to_key
 from impacket.krb5.kerberosv5 import sendReceive
 from impacket.krb5.types import Ticket
 from impacket.winregistry import hexdump
+from impacket.examples.utils import parse_hashes
 
 class TICKETER:
     def __init__(self, target, password, domain, options):
@@ -98,6 +99,9 @@ class TICKETER:
         self.__requested_ticket_times = None
         if options.spn:
             spn = options.spn.split('/')
+            if len(spn) != 2:
+                logging.error('Invalid -spn format "%s", expected service/server (e.g. cifs/dc01.corp.local)' % options.spn)
+                sys.exit(1)
             self.__service = spn[0]
             self.__server = spn[1]
             if options.keytab is not None:
@@ -205,22 +209,31 @@ class TICKETER:
         kerbdata['HomeDirectoryDrive'] = ''
         kerbdata['LogonCount'] = 500
         kerbdata['BadPasswordCount'] = 0
-        kerbdata['UserId'] = int(self.__options.user_id)
+        try:
+            kerbdata['UserId'] = int(self.__options.user_id)
+        except (TypeError, ValueError):
+            logging.error('Invalid -user-id value "%s", expected a numeric user id' % self.__options.user_id)
+            sys.exit(1)
 
         # Our Golden Well-known groups! :)
-        groups = self.__options.groups.split(',')
+        groups = [group.strip() for group in self.__options.groups.split(',') if group.strip()]
+        try:
+            groups = [int(group) for group in groups]
+        except ValueError:
+            logging.error('Invalid -groups value "%s", expected comma separated numeric group ids' % self.__options.groups)
+            sys.exit(1)
         if len(groups) == 0:
             # PrimaryGroupId must be set, default to 513 (Domain User)
             kerbdata['PrimaryGroupId'] = 513
         else:
             # Using first group as primary group
-            kerbdata['PrimaryGroupId'] = int(groups[0])
+            kerbdata['PrimaryGroupId'] = groups[0]
         kerbdata['GroupCount'] = len(groups)
 
         for group in groups:
             groupMembership = GROUP_MEMBERSHIP()
             groupId = NDRULONG()
-            groupId['Data'] = int(group)
+            groupId['Data'] = group
             groupMembership['RelativeId'] = groupId
             groupMembership['Attributes'] = SE_GROUP_MANDATORY | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED
             kerbdata['GroupIds'].append(groupMembership)
@@ -401,7 +414,7 @@ class TICKETER:
                 logging.info('Requesting TGT/TGS to target domain to use as basis')
 
             if self.__options.hashes is not None:
-                lmhash, nthash = self.__options.hashes.split(':')
+                lmhash, nthash = parse_hashes(self.__options.hashes)
             else:
                 lmhash = ''
                 nthash = ''
@@ -835,14 +848,19 @@ class TICKETER:
                 validationInfo['Data']['LogonDomainName'] = self.__domain.upper()
                 validationInfo['Data']['EffectiveName'] = self.__target
                 # Our Golden Well-known groups! :)
-                groups = self.__options.groups.split(',')
+                groups = [group.strip() for group in self.__options.groups.split(',') if group.strip()]
+                try:
+                    groups = [int(group) for group in groups]
+                except ValueError:
+                    logging.error('Invalid -groups value "%s", expected comma separated numeric group ids' % self.__options.groups)
+                    sys.exit(1)
                 validationInfo['Data']['GroupIds'] = list()
                 validationInfo['Data']['GroupCount'] = len(groups)
 
                 for group in groups:
                     groupMembership = GROUP_MEMBERSHIP()
                     groupId = NDRULONG()
-                    groupId['Data'] = int(group)
+                    groupId['Data'] = group
                     groupMembership['RelativeId'] = groupId
                     groupMembership['Attributes'] = SE_GROUP_MANDATORY | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED
                     validationInfo['Data']['GroupIds'].append(groupMembership)
@@ -1079,7 +1097,7 @@ if __name__ == '__main__':
     parser.add_argument('-extra-pac', action='store_true', help='Populate your ticket with extra PAC (UPN_DNS)')
     parser.add_argument('-old-pac', action='store_true', help='Use the old PAC structure to create your ticket (exclude '
                                                               'PAC_ATTRIBUTES_INFO and PAC_REQUESTOR')
-    parser.add_argument('-duration', action="store", default = '87600', help='Amount of hours till the ticket expires (default = 24*365*10). Ignored with -request, which preserves the KDC-issued lifetime')
+    parser.add_argument('-duration', action="store", type=int, default = 87600, help='Amount of hours till the ticket expires (default = 24*365*10). Ignored with -request, which preserves the KDC-issued lifetime')
     parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
 

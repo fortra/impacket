@@ -53,7 +53,7 @@ from impacket.dcerpc.v5 import bkrp
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_AUTHN_GSS_NEGOTIATE
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.examples.secretsdump import LocalOperations, LSASecrets
 from impacket.structure import hexdump
 from impacket.dpapi import MasterKeyFile, MasterKey, CredHist, DomainKey, CredentialFile, DPAPI_BLOB, \
@@ -256,7 +256,7 @@ class DPAPI:
                     password = getpass("Password:")
 
                 if self.options.hashes is not None:
-                    lmhash, nthash = self.options.hashes.split(':')
+                    lmhash, nthash = parse_hashes(self.options.hashes)
                 else:
                     lmhash, nthash = '',''
 
@@ -317,7 +317,7 @@ class DPAPI:
                 from getpass import getpass
                 password = getpass ("Password:")
             if self.options.hashes is not None:
-                lmhash, nthash = self.options.hashes.split(':')
+                lmhash, nthash = parse_hashes(self.options.hashes)
             else:
                 lmhash, nthash = '',''
             connection = SMBConnection(address, address)

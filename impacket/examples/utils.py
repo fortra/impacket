@@ -360,6 +360,26 @@ def ldap_login(target, base_dn, kdc_ip, kdc_host, do_kerberos, username, passwor
 # ----------
 
 EMPTY_LM_HASH = 'AAD3B435B51404EEAAD3B435B51404EE'
+
+def parse_hashes(hashes):
+    """ Helper function to parse an NTLM hashes string of the form LMHASH:NTHASH.
+
+    A bare 32-hex NTHASH (no colon) is accepted and padded with the empty
+    LM hash, matching the ``:NTHASH`` case. Anything else raises a clear
+    error instead of an unpacking traceback.
+    """
+    if hashes is None:
+        return '', ''
+    if ':' not in hashes:
+        return EMPTY_LM_HASH, hashes
+    if hashes.count(':') > 1:
+        raise ValueError(f'Invalid hashes format "{hashes}", expected LMHASH:NTHASH')
+    lmhash, nthash = hashes.split(':')
+    if lmhash == '':
+        lmhash = EMPTY_LM_HASH
+    return lmhash, nthash
+
+
 def parse_identity(credentials, hashes=None, no_pass=False, aesKey=None, k=False, getpass_msg='Password:'):
     domain, username, password = parse_credentials(credentials)
 
@@ -373,12 +393,7 @@ def parse_identity(credentials, hashes=None, no_pass=False, aesKey=None, k=False
     if aesKey is not None:
         k = True
 
-    lmhash = ''
-    nthash = ''
-    if hashes is not None:
-        lmhash, nthash = hashes.split(':')
-        if lmhash == '':
-            lmhash = EMPTY_LM_HASH
+    lmhash, nthash = parse_hashes(hashes)
 
     return domain, username, password, lmhash, nthash, k
 

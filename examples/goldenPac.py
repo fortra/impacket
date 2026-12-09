@@ -57,7 +57,7 @@ from impacket.krb5.pac import PKERB_VALIDATION_INFO, KERB_VALIDATION_INFO, KERB_
     PAC_SIGNATURE_DATA, PAC_INFO_BUFFER, PAC_LOGON_INFO, PAC_CLIENT_INFO_TYPE, PAC_SERVER_CHECKSUM, \
     PAC_PRIVSVR_CHECKSUM, PACTYPE
 from impacket.examples import logger
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.examples import remcomsvc, serviceinstall
 from impacket.smbconnection import SMBConnection, smb
 from impacket.structure import Structure
@@ -439,7 +439,7 @@ class MS14_068:
         self.__kdcHost = kdcHost
 
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
             self.__lmhash = unhexlify(self.__lmhash)
             self.__nthash = unhexlify(self.__nthash)
 

@@ -33,7 +33,7 @@ import random
 
 from impacket.examples import logger
 from impacket.examples.secretsdump import RemoteOperations, KeyListSecrets
-from impacket.examples.utils import parse_target
+from impacket.examples.utils import parse_target, parse_hashes
 from impacket.krb5 import constants
 from impacket.krb5.types import Principal
 from impacket.smbconnection import SMBConnection
@@ -68,7 +68,7 @@ class KeyListDump:
         self.__keyListSecrets = None
 
         if options.hashes is not None:
-            self.__lmhash, self.__nthash = options.hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(options.hashes)
         else:
             self.__lmhash = ''
             self.__nthash = ''

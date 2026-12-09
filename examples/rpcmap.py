@@ -37,7 +37,7 @@ import argparse
 
 from impacket.http import AUTH_BASIC
 from impacket.examples import logger, rpcdatabase
-from impacket.examples.utils import parse_identity
+from impacket.examples.utils import parse_identity, parse_hashes
 from impacket import uuid, version
 from impacket.dcerpc.v5.epm import KNOWN_UUIDS
 from impacket.dcerpc.v5 import transport, rpcrt, epm
@@ -82,7 +82,7 @@ class RPCMap():
 
     def set_transport_credentials(self, username, password, domain='', hashes=None):
         if hashes is not None:
-            lmhash, nthash = hashes.split(':')
+            lmhash, nthash = parse_hashes(hashes)
         else:
             lmhash = ''
             nthash = ''
@@ -92,7 +92,7 @@ class RPCMap():
 
     def set_rpc_credentials(self, username, password, domain='', hashes=None):
         if hashes is not None:
-            lmhash, nthash = hashes.split(':')
+            lmhash, nthash = parse_hashes(hashes)
         else:
             lmhash = ''
             nthash = ''

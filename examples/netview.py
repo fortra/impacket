@@ -59,7 +59,7 @@ from queue import Queue
 from time import sleep
 
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity
+from impacket.examples.utils import parse_identity, parse_hashes
 from impacket import version
 from impacket.smbconnection import SessionError
 from impacket.dcerpc.v5 import transport, wkst, srvs, samr
@@ -126,7 +126,7 @@ class USERENUM:
         self.__targetsThread = None
         self.__maxConnections = int(options.max_connections)
         if hashes is not None:
-            self.__lmhash, self.__nthash = hashes.split(':')
+            self.__lmhash, self.__nthash = parse_hashes(hashes)
 
     def getDomainMachines(self):
         if self.__kdcHost is not None:
@@ -451,9 +451,9 @@ if __name__ == '__main__':
     parser.add_argument('-targets', type=argparse.FileType('r'), help='input file with targets system to query info '
                         'from (one per line). If not specified script will run in domain mode.')
     parser.add_argument('-noloop', action='store_true', default=False, help='Stop after the first probe')
-    parser.add_argument('-delay', action='store', default = '10', help='seconds delay between starting each batch probe '
+    parser.add_argument('-delay', action='store', type=int, default = 10, help='seconds delay between starting each batch probe '
                                                                        '(default 10 seconds)')
-    parser.add_argument('-max-connections', action='store', default='1000', help='Max amount of connections to keep '
+    parser.add_argument('-max-connections', action='store', type=int, default=1000, help='Max amount of connections to keep '
                                                                                  'opened (default 1000)')
     parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
