@@ -430,6 +430,10 @@ class RemoteShell(cmd.Cmd):
         self.send_data('\r\n')
         return
 
+    def precmd(self, line):
+        logger.print_timestamp(line, self.stdout)
+        return line
+
     def default(self, line):
         self.send_data(line.encode('cp437')+b'\r\n')
 
@@ -1231,7 +1235,7 @@ if __name__ == '__main__':
                                                                     "forest")
 
     parser.add_argument('target', action='store', help='domain/username[:password]')
-    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
+    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output and executed command')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
     parser.add_argument('-w', action='store',metavar = "pathname",  help='writes the golden ticket in CCache format '
                                                                          'into the <pathname> file')

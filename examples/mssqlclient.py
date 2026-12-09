@@ -40,7 +40,7 @@ if __name__ == '__main__':
                                                                                   'Authentication (default False)')
     parser.add_argument('-named-pipe', action='store', default=False, help='Connect to the specified SMB named pipe')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
-    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
+    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output and executed command')
     parser.add_argument('-show', action='store_true', help='show the queries')
     parser.add_argument('-command', action='extend', nargs='*', help='Commands to execute in the SQL shell. Multiple commands can be passed.')
     parser.add_argument('-file', type=argparse.FileType('r'), help='input file with commands to execute in the SQL shell')
@@ -156,8 +156,9 @@ if __name__ == '__main__':
         shell = SQLSHELL(ms_sql, options.show)
         if options.file:
             for line in options.file.readlines():
-                print("SQL> %s" % line, end=' ')
-                shell.onecmd(line)
+                line = line.rstrip('\r\n')
+                print("SQL> %s" % line)
+                shell.onecmd(shell.precmd(line))
         elif options.command:
             for c in options.command:
                 print("SQL> %s" % c)

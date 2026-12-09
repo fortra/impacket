@@ -560,6 +560,10 @@ class RemoteShell(cmd.Cmd):
         self.send_data('\r\n')
         return
 
+    def precmd(self, line):
+        logger.print_timestamp(line, self.stdout)
+        return line
+
     def default(self, line):
         self.send_data(line.encode(CODEC)+b'\r\n')
 
@@ -594,7 +598,7 @@ if __name__ == '__main__':
                                                                          'arguments are passed in the command option')
     parser.add_argument('-path', action='store', help='path of the command to execute')
     parser.add_argument('-file', action='store', help="alternative RemCom binary (be sure it doesn't require CRT)")
-    parser.add_argument('-ts', action='store_true', help='adds timestamp to every logging output')
+    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output and executed command')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
     parser.add_argument('-codec', action='store', help='Sets encoding used (codec) from the target\'s output (default '
                                                        '"%s"). If errors are detected, run chcp.com at the target, '

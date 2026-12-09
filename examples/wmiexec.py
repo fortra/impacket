@@ -145,6 +145,10 @@ class RemoteShell(cmd.Cmd):
         if self.__silentCommand is True:
             self.__shell = ''
 
+    def precmd(self, line):
+        logger.print_timestamp(line, self.stdout)
+        return line
+
     def do_shell(self, s):
         os.system(s)
 
@@ -362,7 +366,7 @@ if __name__ == '__main__':
                                                                          '(default ADMIN$)')
     parser.add_argument('-nooutput', action='store_true', default=False, help='whether or not to print the output '
                                                                               '(no SMB connection created)')
-    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
+    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output and executed command')
     parser.add_argument('-silentcommand', action='store_true', default=False,
                         help='does not execute cmd.exe to run given command (no output)')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')

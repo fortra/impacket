@@ -386,6 +386,10 @@ class RemoteShell(cmd.Cmd):
         self.send_data('\r\n')
         return
 
+    def precmd(self, line):
+        logger.print_timestamp(line, self.stdout)
+        return line
+
     def default(self, line):
         self.send_data(line.encode('cp437')+b'\r\n')
 
@@ -1067,7 +1071,7 @@ if __name__ == '__main__':
                                                  "target or saves the TGT for later use.")
 
     parser.add_argument('target', action='store', help='[[domain/]username[:password]@]<targetName>')
-    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
+    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output and executed command')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
     parser.add_argument('command', nargs='*', default=' ',
                         help='command (or arguments if -c is used) to execute at the target (w/o path). Defaults to '
