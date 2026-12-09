@@ -207,13 +207,15 @@ class Registry(ABC):
         pass
 
 class saveRegistryParser(Registry):
-    def __init__(self, hive, isRemote = False):
+    def __init__(self, hive, isRemote=False, mode='r+b'):
         self.__hive = hive
         if isRemote is True:
             self.fd = self.__hive
             self.__hive.open()
         else:
-            self.fd = open(hive,'r+b')
+            if mode not in ('rb', 'r+b'):
+                raise ValueError("Local binary hive mode must be 'rb' or 'r+b'")
+            self.fd = open(hive, mode)
         data = self.fd.read(4096)
         self.__regf = REG_REGF(data)
         self.indent = ''
@@ -793,11 +795,13 @@ class exportRegistryParser(Registry):
         return None
 
 # Factory function to create the appropriate registry parser
-def get_registry_parser(hive, isRemote=False):
+def get_registry_parser(hive, isRemote=False, mode='r+b'):
     """
     Factory function to instantiate the correct registry parser by auto-detecting the hive format.
     :param hive: Path to the registry hive file (str) or file-like object
     :param isRemote: Whether the hive is remote
+    :param mode: Access mode for local binary hives ('rb' to read, 'r+b' to edit).
+        Text exports are read-only. Remote files manage their own access.
     :return: An instance of saveRegistryParser or exportRegistryParser
     """
 
@@ -806,7 +810,7 @@ def get_registry_parser(hive, isRemote=False):
 
     if is_file_object:
         # secretsdump.RemoteFile 
-        return saveRegistryParser(hive, isRemote)
+        return saveRegistryParser(hive, isRemote, mode=mode)
     else:
         # File path (string)
         with open(hive, 'rb') as fd:
@@ -815,7 +819,7 @@ def get_registry_parser(hive, isRemote=False):
     # Decide which class to instantiate based on format detection
     if data[:4] == b'regf':
         # Binary hive format
-        return saveRegistryParser(hive, isRemote)
+        return saveRegistryParser(hive, isRemote, mode=mode)
 
     # Check for export format
     try:

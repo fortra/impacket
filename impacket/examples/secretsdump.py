@@ -1516,10 +1516,10 @@ class CryptoCommon:
 
 
 class OfflineRegistry:
-    def __init__(self, hiveFile = None, isRemote = False):
+    def __init__(self, hiveFile=None, isRemote=False, mode='r+b'):
         self.__hiveFile = hiveFile
         if self.__hiveFile is not None:
-            self.__registryHive = winregistry.get_registry_parser(self.__hiveFile, isRemote)
+            self.__registryHive = winregistry.get_registry_parser(self.__hiveFile, isRemote, mode=mode)
 
     def enumKey(self, searchKey):
         parentKey = self.__registryHive.findKey(searchKey)
@@ -1571,8 +1571,9 @@ class OfflineRegistry:
             self.__registryHive.close()
 
 class SAMHashes(OfflineRegistry):
-    def __init__(self, samFile, bootKey, isRemote=False, history=False, printUserStatus=False, perSecretCallback=lambda secret: _print_helper(secret), pwdLastSet=False):
-        OfflineRegistry.__init__(self, samFile, isRemote)
+    def __init__(self, samFile, bootKey, isRemote=False, history=False, printUserStatus=False,
+                 perSecretCallback=lambda secret: _print_helper(secret), pwdLastSet=False, mode='r+b'):
+        OfflineRegistry.__init__(self, samFile, isRemote, mode=mode)
         self.__samFile = samFile
         self.__hashedBootKey = b''
         self.__bootKey = bootKey
@@ -2137,8 +2138,8 @@ class LSASecrets(OfflineRegistry):
 
     def __init__(self, securityFile, bootKey, remoteOps=None, isRemote=False, history=False,
                  perSecretCallback=lambda secretType, secret: _print_helper(secret),
-                 systemHive=None):
-        OfflineRegistry.__init__(self, securityFile, isRemote)
+                 systemHive=None, mode='r+b'):
+        OfflineRegistry.__init__(self, securityFile, isRemote, mode=mode)
         self.__hashedBootKey = b''
         self.__bootKey = bootKey
         self.__LSAKey = b''
@@ -2250,7 +2251,7 @@ class LSASecrets(OfflineRegistry):
 
     def getServiceUser(self, svcName):
         LOG.debug(f'Retrieving {svcName}\'s user')
-        winreg = winregistry.get_registry_parser(self.__systemHive, False)
+        winreg = winregistry.get_registry_parser(self.__systemHive, mode='rb')
         user = '(Unknown User)'
         try:
             currentControlSet = winreg.getValue('\\Select\\Current')[1]
@@ -2738,7 +2739,7 @@ def _getDomainFQDNFromSecurityHive(securityHiveFile):
         return raw[8:8 + length].decode('utf-16-le').rstrip('\x00')
 
     try:
-        registry = OfflineRegistry(securityHiveFile)
+        registry = OfflineRegistry(securityHiveFile, mode='rb')
         dnDdnValue = registry.getValue('\\Policy\\PolDnDDN\\default')
         if dnDdnValue is None:
             return None
@@ -4072,7 +4073,7 @@ class LocalOperations:
         # Local Version whenever we are given the files directly
         bootKey = b''
         tmpKey = b''
-        winreg = winregistry.get_registry_parser(self.__systemHive, False)
+        winreg = winregistry.get_registry_parser(self.__systemHive, mode='rb')
         # We gotta find out the Current Control Set
         currentControlSet = self.__getCurrentControlSet(winreg)
         for key in ['JD', 'Skew1', 'GBG', 'Data']:
@@ -4095,7 +4096,7 @@ class LocalOperations:
 
     def checkNoLMHashPolicy(self):
         LOG.debug('Checking NoLMHash Policy')
-        winreg = winregistry.get_registry_parser(self.__systemHive, False)
+        winreg = winregistry.get_registry_parser(self.__systemHive, mode='rb')
         # We gotta find out the Current Control Set
         currentControlSet = self.__getCurrentControlSet(winreg)
 

