@@ -165,3 +165,13 @@ class RejectStrayColons(unittest.TestCase):
     def test_validity_check_matches_parser(self):
         self.assertFalse(IP6_Address.IP6_Address.is_a_valid_text_representation(":1:2:3:4:5:6:7"))
         self.assertFalse(IP6_Address.IP6_Address.is_a_valid_text_representation("1:2:3:4:5:6:7:"))
+
+
+class RejectZeroGroupCompression(unittest.TestCase):
+    def test_double_colon_must_compress(self):
+        # '::' with a full 8 explicit groups compresses nothing and is invalid
+        self.assertRaises(Exception, IP6_Address.IP6_Address, "1:2::3:4:5:6:7:8")
+        self.assertFalse(IP6_Address.IP6_Address.is_a_valid_text_representation("1:2::3:4:5:6:7:8"))
+
+    def test_double_colon_at_end_still_valid(self):
+        self.assertEqual(IP6_Address.IP6_Address("1:2:3:4:5:6:7::").as_string(), "1:2:3:4:5:6:7::")

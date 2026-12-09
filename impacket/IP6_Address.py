@@ -54,6 +54,10 @@ class IP6_Address:
 
         #Expand address if it's in compressed form
         if self.__is_address_in_compressed_form(address):
+            #A '::' marker must compress at least one zero group
+            explicit_groups = [group for group in address.replace(self.SEPARATOR * 2, self.SEPARATOR).split(self.SEPARATOR) if group != '']
+            if len(explicit_groups) >= self.TOTAL_HEX_GROUPS:
+                raise Exception('IP6_Address - from_string - compression marker does not compress any group')
             address = self.__expand_compressed_address(address)
             
         #Insert leading zeroes where needed        
