@@ -127,6 +127,34 @@ class SecretsDumpTests(unittest.TestCase):
         self.assertEqual(obj._DumpSecrets__nthash, NTHASH)
 
 
+class PortParsingTests(unittest.TestCase):
+    """-port must be rejected by argparse, not crash with ValueError.
+
+    Pre-fix: checkMSSQLStatus.py and mqtt_check.py printed a cryptic
+    '[-] invalid literal for int()' via their generic exception handler,
+    and mssqlclient.py dumped a full ValueError traceback. All three now
+    fail at argument parsing with 'invalid int value' and exit code 2.
+    """
+
+    CASES = [
+        ('checkMSSQLStatus.py', ['corp.local/alice@10.0.0.1', '-port', 'abc', '-no-pass']),
+        ('mssqlclient.py', ['corp.local/alice@10.0.0.1', '-port', 'abc', '-no-pass']),
+        ('mqtt_check.py', ['10.0.0.1', '-port', 'abc']),
+    ]
+
+    def test_port_rejected_by_argparse(self):
+        import subprocess
+        examples = os.path.join(os.path.dirname(__file__), '..', 'examples')
+        for script, argv in self.CASES:
+            with self.subTest(script=script):
+                proc = subprocess.run([sys.executable, os.path.join(examples, script), *argv],
+                                      capture_output=True, text=True, cwd=examples)
+                output = proc.stderr + proc.stdout
+                self.assertEqual(proc.returncode, 2, output)
+                self.assertIn('invalid int value', output)
+                self.assertNotIn('Traceback', output)
+
+
 class TicketerCliTests(unittest.TestCase):
     """ticketer.py argument validation (CLI level, fail-first verified).
 

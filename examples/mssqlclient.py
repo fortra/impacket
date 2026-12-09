@@ -72,7 +72,7 @@ if __name__ == '__main__':
     group.add_argument('-target-ip', action='store', metavar = "ip address",
                        help='IP Address of the target machine. If omitted it will use whatever was specified as target. '
                             'This is useful when target is the NetBIOS name and you cannot resolve it')
-    group.add_argument('-port', action='store', default='1433', help='target MSSQL port (default 1433)')
+    group.add_argument('-port', action='store', type=int, default=1433, help='target MSSQL port (default 1433)')
 
 
     if len(sys.argv)==1:
