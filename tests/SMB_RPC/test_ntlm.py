@@ -413,3 +413,13 @@ class NTLMTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=1)
+
+
+class AVPairContainerTests(unittest.TestCase):
+    def test_av_pairs_str(self):
+        # AV_PAIRS.__str__ used to return an int, raising
+        # TypeError: __str__ returned non-string
+        av = ntlm.AV_PAIRS()
+        av[ntlm.NTLMSSP_AV_HOSTNAME] = b'host'
+        self.assertIsInstance(str(av), str)
+
