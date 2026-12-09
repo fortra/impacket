@@ -46,6 +46,12 @@ class IP6_Address:
                 raise Exception("Empty scope ID")
             self.__scope_id = split_parts[1]
         
+        #A single ':' at either edge is not the '::' compression marker and
+        #would otherwise be silently parsed as a zero group
+        if (address.startswith(self.SEPARATOR) and not address.startswith(self.SEPARATOR * 2)) or \
+           (address.endswith(self.SEPARATOR) and not address.endswith(self.SEPARATOR * 2)):
+            raise Exception('IP6_Address - from_string - stray colon at address boundary')
+
         #Expand address if it's in compressed form
         if self.__is_address_in_compressed_form(address):
             address = self.__expand_compressed_address(address)

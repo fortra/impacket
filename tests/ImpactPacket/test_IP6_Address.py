@@ -146,3 +146,22 @@ class TestIP6_Address(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=1)
+
+
+class RejectStrayColons(unittest.TestCase):
+    def test_single_leading_colon_rejected(self):
+        # A single ':' at the start is not the '::' compression marker and
+        # must not silently parse as a leading zero group
+        self.assertRaises(Exception, IP6_Address.IP6_Address, ":1:2:3:4:5:6:7")
+
+    def test_single_trailing_colon_rejected(self):
+        self.assertRaises(Exception, IP6_Address.IP6_Address, "1:2:3:4:5:6:7:")
+
+    def test_double_colon_at_edges_still_valid(self):
+        self.assertEqual(IP6_Address.IP6_Address("::1").as_string(), "::1")
+        self.assertEqual(IP6_Address.IP6_Address("1::").as_string(), "1::")
+        self.assertEqual(IP6_Address.IP6_Address("::").as_string(), "::")
+
+    def test_validity_check_matches_parser(self):
+        self.assertFalse(IP6_Address.IP6_Address.is_a_valid_text_representation(":1:2:3:4:5:6:7"))
+        self.assertFalse(IP6_Address.IP6_Address.is_a_valid_text_representation("1:2:3:4:5:6:7:"))
