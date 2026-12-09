@@ -35,3 +35,16 @@ class UUIDParsingTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BinToStringTests(unittest.TestCase):
+    def test_bin_to_string(self):
+        binary = uuid.string_to_bin('12345678-1234-1234-1234-123456789abc')
+        self.assertEqual(uuid.bin_to_string(binary), '12345678-1234-1234-1234-123456789ABC')
+
+    def test_bin_to_string_wrong_length(self):
+        # A non-16-byte UUID must raise a clear ValueError instead of
+        # struct.error ('unpack requires a buffer of 8 bytes')
+        for bad in (b'', b'12345678', b'12345678901234567'):
+            with self.assertRaises(ValueError, msg=bad):
+                uuid.bin_to_string(bad)

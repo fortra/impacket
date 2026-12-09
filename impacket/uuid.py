@@ -32,6 +32,8 @@ def generate():
 
 
 def bin_to_string(uuid):
+    if len(uuid) != 16:
+        raise ValueError("Invalid UUID binary length: %d (expected 16 bytes)" % len(uuid))
     uuid1, uuid2, uuid3 = unpack('<LHH', uuid[:8])
     uuid4, uuid5, uuid6 = unpack('>HHL', uuid[8:16])
     return '%08X-%04X-%04X-%04X-%04X%08X' % (uuid1, uuid2, uuid3, uuid4, uuid5, uuid6)
