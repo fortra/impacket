@@ -9,7 +9,6 @@
 # of the Apache Software License. See the accompanying LICENSE file
 # for more information.
 #
-import six
 import unittest
 from binascii import hexlify
 
@@ -106,7 +105,7 @@ class Test_fixedLength(Test_simple):
         else:
             print(hexl(a_str))
         # ... so that unpacking will now fail
-        with six.assertRaisesRegex(self, Exception, r'not NUL terminated'):
+        with self.assertRaisesRegex(Exception, r'not NUL terminated'):
             self.create(a_str)
 
     hexData = '00003131 42424242 03341234 12770099 88414141 41686f6c 61006800 6f006c00 61000000 434f4341 0006434f 43413a31 3233343a 45444342 00001006'
@@ -221,7 +220,7 @@ class Test_asciiz_no_nul_raises_clear_error(unittest.TestCase):
         from impacket.structure import Structure
         class WithAsciiz(Structure):
             structure = (('name', 'z'),)
-        with six.assertRaisesRegex(self, ValueError, r"NUL terminator"):
+        with self.assertRaisesRegex(ValueError, r"NUL terminator"):
             WithAsciiz(b'NoNULhere')
         with self.assertRaises(ValueError) as ctx:
             WithAsciiz(b'Truncated')

@@ -17,7 +17,6 @@
 
 import struct
 import functools
-from six import add_metaclass
 
 import impacket.ImpactPacket as ip
 
@@ -146,8 +145,7 @@ class ProtocolPacketMetaklass(type):
         
         return type.__new__(cls, name, bases, d)
 
-@add_metaclass(ProtocolPacketMetaklass)
-class ProtocolPacket(ip.ProtocolPacket):
+class ProtocolPacket(ip.ProtocolPacket, metaclass=ProtocolPacketMetaklass):
     def __init__(self, buff = None):
         ip.ProtocolPacket.__init__(self, self.header_size, self.tail_size)
         if buff:

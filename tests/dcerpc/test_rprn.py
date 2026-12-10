@@ -21,7 +21,6 @@
 
 import pytest
 import unittest
-from six import assertRaisesRegex
 from tests.dcerpc import DCERPCTests
 
 from impacket.dcerpc.v5 import rprn
@@ -43,7 +42,7 @@ class RPRNTests(DCERPCTests):
         request['Level'] = 1
         request.dump()
 
-        with assertRaisesRegex(self, rprn.DCERPCSessionError, "ERROR_INSUFFICIENT_BUFFER") as cm:
+        with self.assertRaisesRegex(rprn.DCERPCSessionError, "ERROR_INSUFFICIENT_BUFFER") as cm:
             dce.request(request)
         bytesNeeded = cm.exception.get_packet()['pcbNeeded']
 
@@ -90,7 +89,7 @@ class RPRNTests(DCERPCTests):
         request['pDriverDirectory'] = NULL
         request['cbBuf'] = 0
         request.dump()
-        with assertRaisesRegex(self, rprn.DCERPCSessionError, "ERROR_INSUFFICIENT_BUFFER"):
+        with self.assertRaisesRegex(rprn.DCERPCSessionError, "ERROR_INSUFFICIENT_BUFFER"):
             dce.request(request)
 
     def test_hRpcGetPrinterDriverDirectory(self):
@@ -177,7 +176,7 @@ class RPRNTests(DCERPCTests):
         request['pszLocalMachine'] = "\\\\%s\x00" % self.machine
         request['pOptions'] = NULL
         request.dump()
-        with assertRaisesRegex(self, rprn.DCERPCSessionError, "ERROR_INVALID_HANDLE"):
+        with self.assertRaisesRegex(rprn.DCERPCSessionError, "ERROR_INVALID_HANDLE"):
             dce.request(request)
 
     def test_hRpcRemoteFindFirstPrinterChangeNotificationEx(self):
@@ -185,7 +184,7 @@ class RPRNTests(DCERPCTests):
 
         resp = rprn.hRpcOpenPrinter(dce, "\\\\%s\x00" % self.machine)
 
-        with assertRaisesRegex(self, rprn.DCERPCSessionError, "ERROR_INVALID_HANDLE"):
+        with self.assertRaisesRegex(rprn.DCERPCSessionError, "ERROR_INVALID_HANDLE"):
             rprn.hRpcRemoteFindFirstPrinterChangeNotificationEx(dce, resp['pHandle'],
                                                                 rprn.PRINTER_CHANGE_ADD_JOB,
                                                                 pszLocalMachine="\\\\%s\x00" % self.machine)

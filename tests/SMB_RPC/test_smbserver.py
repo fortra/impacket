@@ -75,12 +75,13 @@
 #         [ ] smb2Cancel
 #
 import unittest
+from io import StringIO, BytesIO
 from time import sleep
 from os.path import exists, getmtime, join
 from os import mkdir, rmdir, remove, urandom
 from multiprocessing import Process
 
-from six import StringIO, BytesIO, b, assertRaisesRegex, assertCountEqual
+from six import b, assertCountEqual
 
 from impacket import smb
 from impacket.smb import SMB_DIALECT
@@ -344,19 +345,19 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
 
         # Invalid password login
         client = self.get_smbclient()
-        with assertRaisesRegex(self, SessionError, "STATUS_LOGON_FAILURE"):
+        with self.assertRaisesRegex(SessionError, "STATUS_LOGON_FAILURE"):
             client.login(self.username, 'SomeInvalidPassword')
         client.close()
 
         # Invalid username login
         client = self.get_smbclient()
-        with assertRaisesRegex(self, SessionError, "STATUS_LOGON_FAILURE"):
+        with self.assertRaisesRegex(SessionError, "STATUS_LOGON_FAILURE"):
             client.login("InvalidUser", "", lmhash=self.lmhash, nthash=self.nthash)
         client.close()
 
         # Invalid hash login
         client = self.get_smbclient()
-        with assertRaisesRegex(self, SessionError, "STATUS_LOGON_FAILURE"):
+        with self.assertRaisesRegex(SessionError, "STATUS_LOGON_FAILURE"):
             client.login(self.username, "", lmhash=self.nthash, nthash=self.lmhash)
         client.close()
 
@@ -381,7 +382,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         client = self.get_smbclient()
 
         # Check unauthenticated list shares
-        with assertRaisesRegex(self, SessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(SessionError, "STATUS_ACCESS_DENIED"):
             client.listShares()
 
         # Check authenticated list shares
@@ -401,7 +402,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         client = self.get_smbclient()
 
         # Check unauthenticated connect tree
-        with assertRaisesRegex(self, SessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(SessionError, "STATUS_ACCESS_DENIED"):
             client.connectTree(self.share_name)
 
         # Check authenticated list shares
@@ -412,7 +413,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         client.disconnectTree(tree_id)
 
         # Check unexistent share
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_NOT_FOUND"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_NOT_FOUND"):
             client.connectTree("unexistent")
 
         client.close()
@@ -426,7 +427,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         client = self.get_smbclient()
 
         # Check unauthenticated list path
-        with assertRaisesRegex(self, SessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(SessionError, "STATUS_ACCESS_DENIED"):
             client.listPath(self.share_name, "/")
 
         # Check authenticated list path
@@ -447,11 +448,11 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         assertCountEqual(self, [f.get_longname() for f in files], self.share_list)
 
         # Check path traversal in list as in #1066
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.listPath(self.share_name, join("..", self.share_unjailed_file))
 
         # Check unexistent file
-        with assertRaisesRegex(self, SessionError, "STATUS_NO_SUCH_FILE"):
+        with self.assertRaisesRegex(SessionError, "STATUS_NO_SUCH_FILE"):
             client.listPath(self.share_name, "unexistent")
 
         client.close()
@@ -466,7 +467,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
 
         # Check unauthenticated put
         local_file = StringIO(self.share_new_content)
-        with assertRaisesRegex(self, SessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(SessionError, "STATUS_ACCESS_DENIED"):
             client.putFile(self.share_name, self.share_new_file, local_file.read)
         self.assertFalse(exists(join(self.share_path, self.share_new_file)))
 
@@ -480,14 +481,14 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
 
         # Check path traversal in put as in #1066
         local_file = StringIO(self.share_new_content)
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.putFile(self.share_name, join("..", self.share_unjailed_new_file), local_file.read)
         self.assertFalse(exists(self.share_unjailed_new_file))
 
         # A sibling whose name starts with the share name is outside the share.
         local_file = StringIO(self.share_new_content)
         prefixed_file = join(self.share_prefixed_directory, self.share_prefixed_new_file)
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.putFile(self.share_name, join("..", prefixed_file), local_file.read)
         self.assertFalse(exists(prefixed_file))
 
@@ -503,7 +504,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
 
         # Check unauthenticated get
         local_file = BytesIO()
-        with assertRaisesRegex(self, SessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(SessionError, "STATUS_ACCESS_DENIED"):
             client.getFile(self.share_name, self.share_file, local_file.write)
 
         # Check authenticated get
@@ -515,7 +516,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
 
         # Check path traversal in get as in #1066
         local_file = BytesIO()
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.getFile(self.share_name, join("..", self.share_unjailed_file), local_file.write)
         local_file.seek(0)
         self.assertEqual(local_file.read(), b(""))
@@ -523,12 +524,12 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         # A sibling whose name starts with the share name is outside the share.
         local_file = BytesIO()
         prefixed_file = join(self.share_prefixed_directory, self.share_prefixed_file)
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.getFile(self.share_name, join("..", prefixed_file), local_file.write)
         self.assertEqual(local_file.getvalue(), b(""))
 
         # Check unexistent get file
-        with assertRaisesRegex(self, SessionError, "STATUS_NO_SUCH_FILE"):
+        with self.assertRaisesRegex(SessionError, "STATUS_NO_SUCH_FILE"):
             client.getFile(self.share_name, "unexistent", local_file.write)
 
         client.close()
@@ -585,13 +586,13 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         client = self.get_smbclient()
 
         # Check unauthenticated delete
-        with assertRaisesRegex(self, SessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(SessionError, "STATUS_ACCESS_DENIED"):
             client.deleteFile(self.share_name, self.share_file)
         self.assertTrue(exists(join(self.share_path, self.share_file)))
 
         # Check path traversal in delete as in #1066
         client.login(self.username, self.password)
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.deleteFile(self.share_name, join("..", self.share_unjailed_file))
         self.assertTrue(exists(self.share_unjailed_file))
 
@@ -600,7 +601,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         self.assertFalse(exists(join(self.share_path, self.share_file)))
 
         # Check unexistent file
-        with assertRaisesRegex(self, SessionError, "STATUS_NO_SUCH_FILE"):
+        with self.assertRaisesRegex(SessionError, "STATUS_NO_SUCH_FILE"):
             client.deleteFile(self.share_name, "unexistent")
 
         client.close()
@@ -614,7 +615,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         client = self.get_smbclient()
 
         # Check unauthenticated create directory
-        with assertRaisesRegex(self, SessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(SessionError, "STATUS_ACCESS_DENIED"):
             client.createDirectory(self.share_name, self.share_new_directory)
         self.assertFalse(exists(join(self.share_path, self.share_new_directory)))
 
@@ -624,7 +625,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         self.assertTrue(exists(join(self.share_path, self.share_new_directory)))
 
         # Check path traversal in create directory as in #1066
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.createDirectory(self.share_name, join("..", self.share_unjailed_new_directory))
         self.assertFalse(exists(self.share_unjailed_new_directory))
 
@@ -639,24 +640,24 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         client = self.get_smbclient()
 
         # Check unauthenticated rename file
-        with assertRaisesRegex(self, SessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(SessionError, "STATUS_ACCESS_DENIED"):
             client.rename(self.share_name, self.share_file, self.share_new_file)
         self.assertTrue(exists(join(self.share_path, self.share_file)))
         self.assertFalse(exists(join(self.share_path, self.share_new_file)))
 
         # Check path traversal in rename file as in #1066
         client.login(self.username, self.password)
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.rename(self.share_name, self.share_file, join("..", self.share_unjailed_new_file))
         self.assertTrue(exists(join(self.share_path, self.share_file)))
         self.assertFalse(exists(self.share_unjailed_new_file))
 
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.rename(self.share_name, join("..", self.share_unjailed_file), self.share_new_file)
         self.assertTrue(exists(self.share_unjailed_file))
         self.assertFalse(exists(self.share_new_file))
 
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.rename(self.share_name, join("..", self.share_unjailed_file), join("..", self.share_unjailed_new_file))
         self.assertTrue(exists(self.share_unjailed_file))
         self.assertFalse(exists(self.share_unjailed_new_file))
@@ -669,7 +670,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
             self.assertEqual(fd.read(), self.share_new_content)
 
         # Check unexistent rename file
-        with assertRaisesRegex(self, SessionError, "STATUS_NO_SUCH_FILE"):
+        with self.assertRaisesRegex(SessionError, "STATUS_NO_SUCH_FILE"):
             client.rename(self.share_name, "unexistent", self.share_new_file)
 
         client.close()
@@ -688,11 +689,11 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         file_id = client.openFile(tree_id, self.share_file)
 
         # Check path traversal in open file as in #1066
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.openFile(tree_id, join("..", self.share_unjailed_file))
 
         # Check authenticated open unexistent file
-        with assertRaisesRegex(self, SessionError, "STATUS_NO_SUCH_FILE"):
+        with self.assertRaisesRegex(SessionError, "STATUS_NO_SUCH_FILE"):
             client.openFile(tree_id, "unexistent")
 
         # Check close invalid tree or file ids
@@ -804,13 +805,13 @@ class SimpleSMBServer2FuncTests(SimpleSMBServerFuncTests):
         client = self.get_smbclient()
 
         # Check unauthenticated delete directory
-        with assertRaisesRegex(self, SessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(SessionError, "STATUS_ACCESS_DENIED"):
             client.deleteDirectory(self.share_name, self.share_directory)
         self.assertTrue(exists(join(self.share_path, self.share_directory)))
 
         # Check path traversal in delete directory as in #1066
         client.login(self.username, self.password)
-        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+        with self.assertRaisesRegex(SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
             client.deleteDirectory(self.share_name, join("..", self.share_unjailed_directory))
 
         # Check authenticated delete directory
@@ -818,7 +819,7 @@ class SimpleSMBServer2FuncTests(SimpleSMBServerFuncTests):
         self.assertFalse(exists(join(self.share_path, self.share_directory)))
 
         # Check unexistent directory directory
-        with assertRaisesRegex(self, SessionError, "STATUS_NO_SUCH_FILE"):
+        with self.assertRaisesRegex(SessionError, "STATUS_NO_SUCH_FILE"):
             client.deleteDirectory(self.share_name, "unexistent")
 
         client.close()

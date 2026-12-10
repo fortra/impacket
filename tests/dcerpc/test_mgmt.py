@@ -17,7 +17,6 @@
 #
 import pytest
 import unittest
-from six import assertRaisesRegex
 from tests.dcerpc import DCERPCTests
 
 from impacket.dcerpc.v5 import mgmt
@@ -76,13 +75,13 @@ class MGMTTests(DCERPCTests):
         dce, transport = self.connect()
 
         request = mgmt.stop_server_listening()
-        with assertRaisesRegex(self, DCERPCException, "rpc_s_access_denied"):
+        with self.assertRaisesRegex(DCERPCException, "rpc_s_access_denied"):
             dce.request(request)
 
     def test_hstop_server_listening(self):
         dce, transport = self.connect()
 
-        with assertRaisesRegex(self, DCERPCException, "rpc_s_access_denied"):
+        with self.assertRaisesRegex(DCERPCException, "rpc_s_access_denied"):
             mgmt.hstop_server_listening(dce)
 
     def test_inq_princ_name(self):

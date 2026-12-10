@@ -31,7 +31,6 @@ import logging
 import argparse
 import binascii
 import sys
-from six import PY3
 
 from impacket import uuid, version
 from impacket.http import AUTH_BASIC
@@ -115,10 +114,8 @@ class Exchanger:
         print(text)
 
     def _encode_binary(self, bytestr):
-        if PY3 and self._output_type == "hex":
+        if self._output_type == "hex":
             return "0x%s" % str(binascii.hexlify(bytestr), 'ascii')
-        elif self._output_type == "hex":
-            return "0x%s" % binascii.hexlify(bytestr)
         else:
             return str(base64.b64encode(bytestr), 'ascii')
 

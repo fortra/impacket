@@ -10,7 +10,6 @@
 #
 
 import array
-from six import string_types
 
 class IP6_Address:
     ADDRESS_BYTE_SIZE = 16
@@ -31,7 +30,7 @@ class IP6_Address:
         self.__scope_id = ""
 
         #Invoke a constructor based on the type of the argument
-        if isinstance(address, string_types):
+        if isinstance(address, str):
             self.__from_string(address)
         else:
             self.__from_bytes(address)

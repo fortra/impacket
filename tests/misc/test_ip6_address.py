@@ -9,7 +9,6 @@
 # of the Apache Software License. See the accompanying LICENSE file
 # for more information.
 #
-import six
 import unittest
 from binascii import hexlify
 from impacket.IP6_Address import IP6_Address
@@ -47,11 +46,11 @@ class IP6AddressTests(unittest.TestCase):
             self.assertEqual(ip.as_string(), texp)
 
     def test_malformed(self):
-        with six.assertRaisesRegex(self, Exception, r'address size'):
+        with self.assertRaisesRegex(Exception, r'address size'):
             IP6_Address("ABCD:EFAB:1234:1234:1234:1234:1234:12345")
-        with six.assertRaisesRegex(self, Exception, r'triple colon'):
+        with self.assertRaisesRegex(Exception, r'triple colon'):
             IP6_Address(":::")
-        with six.assertRaisesRegex(self, Exception, r'triple colon'):
+        with self.assertRaisesRegex(Exception, r'triple colon'):
             IP6_Address("::::")
         # Could also test other invalid inputs
         # IP6_Address("AB:CD:EF")

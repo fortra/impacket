@@ -23,7 +23,6 @@
 #
 import pytest
 import unittest
-from six import assertRaisesRegex
 
 from tests.dcerpc import DCERPCTests
 
@@ -47,13 +46,13 @@ class RRPTests(DCERPCTests):
         request['MajorVersion'] = 1
         request['MinorVersion'] = 1
 
-        with assertRaisesRegex(self, DCERPCException, "STATUS_OBJECT_NAME_NOT_FOUND"):
+        with self.assertRaisesRegex(DCERPCException, "STATUS_OBJECT_NAME_NOT_FOUND"):
             dce.request(request)
 
     def test_hElfrOpenBELW(self):
         dce, rpctransport = self.connect()
 
-        with assertRaisesRegex(self, DCERPCException, "STATUS_OBJECT_NAME_NOT_FOUND"):
+        with self.assertRaisesRegex(DCERPCException, "STATUS_OBJECT_NAME_NOT_FOUND"):
             even.hElfrOpenBELW(dce, '\\??\\BETO')
 
     def test_ElfrOpenELW(self):
@@ -81,13 +80,13 @@ class RRPTests(DCERPCTests):
         request['MajorVersion'] = 1
         request['MinorVersion'] = 1
 
-        with assertRaisesRegex(self, DCERPCException, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(DCERPCException, "STATUS_ACCESS_DENIED"):
             dce.request(request)
 
     def test_hElfrRegisterEventSourceW(self):
         dce, rpctransport = self.connect()
 
-        with assertRaisesRegex(self, DCERPCException, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(DCERPCException, "STATUS_ACCESS_DENIED"):
             even.hElfrRegisterEventSourceW(dce, 'Security', '')
 
     def test_ElfrReadELW(self):
@@ -119,7 +118,7 @@ class RRPTests(DCERPCTests):
         request['LogHandle'] = resp['LogHandle']
         request['BackupFileName'] = '\\??\\c:\\beto2'
 
-        with assertRaisesRegex(self, DCERPCException, "STATUS_OBJECT_NAME_INVALID"):
+        with self.assertRaisesRegex(DCERPCException, "STATUS_OBJECT_NAME_INVALID"):
             dce.request(request)
 
     def test_hElfrClearELFW(self):
@@ -127,7 +126,7 @@ class RRPTests(DCERPCTests):
         resp = even.hElfrOpenELW(dce, 'Security', '')
         resp.dump()
 
-        with assertRaisesRegex(self, DCERPCException, "STATUS_OBJECT_NAME_INVALID"):
+        with self.assertRaisesRegex(DCERPCException, "STATUS_OBJECT_NAME_INVALID"):
             even.hElfrClearELFW(dce, resp['LogHandle'], '\\??\\c:\\beto2')
 
     def test_ElfrBackupELFW(self):
@@ -138,7 +137,7 @@ class RRPTests(DCERPCTests):
         request['LogHandle'] = resp['LogHandle']
         request['BackupFileName'] = '\\??\\c:\\beto2'
 
-        with assertRaisesRegex(self, DCERPCException, "STATUS_OBJECT_NAME_INVALID"):
+        with self.assertRaisesRegex(DCERPCException, "STATUS_OBJECT_NAME_INVALID"):
             dce.request(request)
 
     def test_hElfrBackupELFW(self):
@@ -146,7 +145,7 @@ class RRPTests(DCERPCTests):
         resp = even.hElfrOpenELW(dce, 'Security', '')
         resp.dump()
 
-        with assertRaisesRegex(self, DCERPCException, "STATUS_OBJECT_NAME_INVALID"):
+        with self.assertRaisesRegex(DCERPCException, "STATUS_OBJECT_NAME_INVALID"):
             even.hElfrBackupELFW(dce, resp['LogHandle'], '\\??\\c:\\beto2')
 
     def test_ElfrReportEventW(self):
@@ -171,7 +170,7 @@ class RRPTests(DCERPCTests):
         request['RecordNumber'] = NULL
         request['TimeWritten'] = NULL
 
-        with assertRaisesRegex(self, DCERPCException, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(DCERPCException, "STATUS_ACCESS_DENIED"):
             dce.request(request)
 
     def test_hElfrNumberOfRecords(self):
