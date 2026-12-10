@@ -880,7 +880,8 @@ if __name__ == '__main__':
     parser.add_argument('-tgt', action='store', dest='tgt', metavar='ticket.ccache', help='target user TGT for U2U S4U2Proxy enc_tkt_in_skey (use with -u2u and -nospn)')
     parser.add_argument('-session-etype', choices=SESSION_KEY_ENCTYPES, default='auto',
                         help='Allowed session key enctypes (aes: AES256, AES128); auto preserves negotiation. '
-                             'Does not select ticket encryption or supply an authentication key (-aesKey). '
+                             'The KDC may also use the requested list when choosing ticket encryption; this is not an independent setting. '
+                             'Does not supply an authentication key (-aesKey). '
                              'Unsupported credentials or KDC policy cause an error. '
                              'Applies to the final ST or renewed ticket; the initial TGT and intermediate S4U2Self negotiate normally')
     parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')

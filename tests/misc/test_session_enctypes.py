@@ -269,7 +269,8 @@ def test_cli_help_and_invalid_choice(script):
 def st_options(selection='auto', **kwargs):
     options = dict(aesKey=None, dc_ip=None, force_forwardable=False, additional_ticket=None,
                    dmsa=False, no_s4u2proxy=False, hashes=None, altservice=None,
-                   impersonate=None, renew=False, spn='cifs/server', u2u=False, session_etype=selection)
+                   impersonate=None, renew=False, spn='cifs/server', u2u=False, tgt=None, nospn=None,
+                   session_etype=selection)
     options.update(kwargs)
     return SimpleNamespace(**options)
 

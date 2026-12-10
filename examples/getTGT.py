@@ -105,7 +105,7 @@ if __name__ == '__main__':
     parser.add_argument('identity', action='store', help='[domain/]username[:password]')
     parser.add_argument('-session-etype', choices=SESSION_KEY_ENCTYPES, default='auto',
                         help='Allowed session key enctypes (aes: AES256, AES128); auto preserves negotiation. '
-                             'Does not select ticket encryption or supply an authentication key (-aesKey). '
+                             'Does not independently select ticket encryption or supply an authentication key (-aesKey). '
                              'Unsupported credentials or KDC policy cause an error. '
                              'AS replies also use this set: supply a password or a matching key. With aes and a raw AES key, the KDC must select a usable reply key')
     parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
