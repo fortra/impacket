@@ -27,7 +27,7 @@ from binascii import unhexlify
 
 from impacket import version
 from impacket.examples import logger
-from impacket.examples.utils import parse_identity
+from impacket.examples.utils import parse_identity, SESSION_KEY_ENCTYPES
 from impacket.krb5.kerberosv5 import getKerberosTGT
 from impacket.krb5 import constants
 from impacket.krb5.pkinit import DH_GROUPS, EC_CURVES, PKINITCredentials, PKINITError, readCertificates
@@ -67,6 +67,7 @@ class GETTGT:
         self.__lmhash = ''
         self.__nthash = ''
         self.__aesKey = options.aesKey
+        self.__sessionEtypes = SESSION_KEY_ENCTYPES[getattr(options, 'session_etype', 'auto')]
         self.__options = options
         self.__kdcHost = options.dc_ip
         self.__service = options.service
@@ -92,7 +93,8 @@ class GETTGT:
                                                                 aesKey = self.__aesKey,
                                                                 kdcHost = self.__kdcHost,
                                                                 serverName = self.__service,
-                                                                certificate = self.__certificate)
+                                                                certificate = self.__certificate,
+                                                                etypes = self.__sessionEtypes)
         self.saveTicket(tgt,oldSessionKey)
 
 if __name__ == '__main__':
@@ -101,6 +103,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(add_help=True, description="Given a password, hash or aesKey, it will request a "
                                                                 "TGT and save it as ccache")
     parser.add_argument('identity', action='store', help='[domain/]username[:password]')
+    parser.add_argument('-session-etype', choices=SESSION_KEY_ENCTYPES, default='auto',
+                        help='Allowed session key enctypes (aes: AES256, AES128); auto preserves negotiation. '
+                             'Does not independently select ticket encryption or supply an authentication key (-aesKey). '
+                             'Unsupported credentials or KDC policy cause an error. '
+                             'AS replies also use this set: supply a password or a matching key. With aes and a raw AES key, the KDC must select a usable reply key')
     parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
 

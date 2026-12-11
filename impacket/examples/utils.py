@@ -16,6 +16,17 @@
 #
 import re
 
+from impacket.krb5.constants import EncryptionTypes
+
+# Values accepted by the ticket acquisition examples. None preserves automatic negotiation.
+SESSION_KEY_ENCTYPES = {
+    'auto': None,
+    'aes': (EncryptionTypes.aes256_cts_hmac_sha1_96.value, EncryptionTypes.aes128_cts_hmac_sha1_96.value),
+    'aes128': (EncryptionTypes.aes128_cts_hmac_sha1_96.value,),
+    'aes256': (EncryptionTypes.aes256_cts_hmac_sha1_96.value,),
+    'rc4': (EncryptionTypes.rc4_hmac.value,),
+}
+
 
 # Regular expression to parse target information
 target_regex = re.compile(r"(?:(?:([^/@:]*)/)?([^@:]*)(?::([^@]*))?@)?(.*)")
