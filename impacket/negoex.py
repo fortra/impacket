@@ -690,7 +690,7 @@ class NegoExContext(object):
             elif pm.message_type in (MESSAGE_TYPE.CHALLENGE, MESSAGE_TYPE.AP_REQUEST):
                 peerScheme = _normalizeGuid(pm.message.getAuthScheme())
                 if self.selectedScheme and peerScheme != self.selectedScheme:
-                    raise NegoExError('Exchange AuthScheme mismatch: expected {self.selectedScheme}, got {peerScheme}')
+                    raise NegoExError(f'Exchange AuthScheme mismatch: expected {self.selectedScheme}, got {peerScheme}')
                 exchangePayload = pm.message.getExchangeData()
  
             elif pm.message_type == MESSAGE_TYPE.ALERT:
