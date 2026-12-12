@@ -102,5 +102,10 @@ class TestDot11WPA2Data(unittest.TestCase):
         self.assertEqual(self.wpa2_data.get_MIC(), mic)
         
 
+    def test_08_mic_short_is_padded(self):
+        'Test WPA2Data MIC shorter than 8 bytes is padded with 0x00'
+        self.wpa2_data.set_MIC(b'\x01\x02\x03')
+        self.assertEqual(self.wpa2_data.get_MIC(), b'\x01\x02\x03\x00\x00\x00\x00\x00')
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)
