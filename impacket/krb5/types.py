@@ -178,7 +178,7 @@ class Address(object):
     def family(self):
         if self.type == constants.AddressType.IPv4.value:
             return socket.AF_INET
-        elif self.type == constants.AddressType.IPv4.value:
+        elif self.type == constants.AddressType.IPv6.value:
             return socket.AF_INET6
         else:
             return None
@@ -187,7 +187,7 @@ class Address(object):
     def address(self):
         if self.type == constants.AddressType.IPv4.value:
             return socket.inet_pton(self.family, self.data)
-        elif self.type == constants.AddressType.IPv4.value:
+        elif self.type == constants.AddressType.IPv6.value:
             return socket.inet_pton(self.family, self.data)
         else:
             return None
