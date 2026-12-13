@@ -14,6 +14,7 @@ import struct
 import socket
 import unittest
 from unittest import mock
+from impacket.smbconnection import SessionError
 
 from impacket import tds
 from impacket.examples.ntlmrelayx.servers.socksplugins.mssql import MSSQLSocksRelay
@@ -27,6 +28,96 @@ class TDSTests(unittest.TestCase):
         packet["Status"] = status
         packet["Data"] = data
         return packet.getData()
+
+    def _assert_send_tds_packets(self, data, expected_lengths, packet_id=None,
+                                 expected_packet_ids=None, packet_size=4096):
+        client = tds.MSSQL("server")
+        client.packetSize = packet_size
+        client.socketSendall = mock.Mock()
+
+        if packet_id is None:
+            client.sendTDS(tds.TDS_SQL_BATCH, data)
+            packet_id = 1
+        else:
+            client.sendTDS(tds.TDS_SQL_BATCH, data, packet_id)
+
+        packets = [call.args[0] for call in client.socketSendall.call_args_list]
+        self.assertEqual([len(packet) for packet in packets], expected_lengths)
+        if expected_packet_ids is None:
+            expected_packet_ids = list(range(packet_id, packet_id + len(packets)))
+        packet_ids = []
+        for index, packet in enumerate(packets):
+            packet_type, status, length, spid, current_id, window = struct.unpack(
+                ">BBHHBB", packet[:8]
+            )
+            self.assertEqual(packet_type, tds.TDS_SQL_BATCH)
+            self.assertEqual(length, len(packet))
+            self.assertLessEqual(length, client.packetSize)
+            self.assertEqual(spid, 0)
+            self.assertEqual(window, 0)
+            self.assertEqual(
+                status,
+                tds.TDS_STATUS_EOM if index == len(packets) - 1 else tds.TDS_STATUS_NORMAL,
+            )
+            packet_ids.append(current_id)
+        self.assertEqual(packet_ids, expected_packet_ids)
+        self.assertEqual(b"".join(packet[8:] for packet in packets), data)
+
+    def test_send_tds_empty_payload_sends_one_eom_packet(self):
+        self._assert_send_tds_packets(b"", [8])
+
+    def test_send_tds_splits_at_payload_capacity(self):
+        for length, expected_lengths in (
+            (4087, [4095]),
+            (4088, [4096]),
+            (4089, [4096, 9]),
+            (4104, [4096, 24]),
+            (4105, [4096, 25]),
+        ):
+            with self.subTest(length=length):
+                self._assert_send_tds_packets(b"A" * length, expected_lengths)
+
+    def test_send_tds_exact_multiple_has_no_empty_trailing_packet(self):
+        for length, expected_lengths in (
+            (8176, [4096, 4096]),
+            (8177, [4096, 4096, 9]),
+        ):
+            with self.subTest(length=length):
+                self._assert_send_tds_packets(b"A" * length, expected_lengths)
+
+    def test_send_tds_uses_negotiated_packet_size(self):
+        for length, expected_lengths in (
+            (16183, [16191]),
+            (16184, [16192]),
+            (16185, [16192, 9]),
+            (32368, [16192, 16192]),
+            (32369, [16192, 16192, 9]),
+        ):
+            with self.subTest(length=length):
+                self._assert_send_tds_packets(
+                    b"A" * length, expected_lengths, packet_size=16192,
+                )
+
+    def test_send_tds_packet_id_wraps_and_continues_incrementing(self):
+        self._assert_send_tds_packets(
+            b"A" * (4088 * 258),
+            [4096] * 258,
+            expected_packet_ids=list(range(1, 256)) + [0, 1, 2],
+        )
+
+    def test_send_tds_preserves_explicit_starting_packet_id(self):
+        self._assert_send_tds_packets(
+            b"A" * (4088 * 3),
+            [4096] * 3,
+            packet_id=255,
+            expected_packet_ids=[255, 0, 1],
+        )
+
+    def test_send_tds_preserves_binary_payload_across_packets(self):
+        self._assert_send_tds_packets(
+            bytes(range(256)) * 65,
+            [4096, 4096, 4096, 4096, 296],
+        )
 
     def test_prelogin_packs_four_byte_threadid(self):
         token = tds.TDS_PRELOGIN()
@@ -153,6 +244,20 @@ class TDSTests(unittest.TestCase):
         self.assertEqual(response["Type"], tds.TDS_PRE_LOGIN)
         self.assertEqual(response["Data"], b"partial-header")
 
+    def test_recv_tds_reassembles_multi_packet_message(self):
+        client = tds.MSSQL("server")
+        first = self._build_tds_packet(tds.TDS_TABULAR, b"first-", tds.TDS_STATUS_NORMAL)
+        middle = self._build_tds_packet(tds.TDS_TABULAR, b"middle-", tds.TDS_STATUS_NORMAL)
+        last = self._build_tds_packet(tds.TDS_TABULAR, b"last", tds.TDS_STATUS_EOM)
+        client.socket = mock.Mock()
+        client.socket.recv = mock.Mock(side_effect=[first, middle, last])
+
+        response = client.recvTDS(packetSize=4096)
+
+        self.assertEqual(response["Type"], tds.TDS_TABULAR)
+        self.assertEqual(response["Data"], b"first-middle-last")
+        self.assertEqual(response["Length"], len(b"first-middle-last") + 8)
+
     def test_recv_tds_preserves_buffered_bytes_for_next_packet(self):
         client = tds.MSSQL("server")
         first = self._build_tds_packet(tds.TDS_PRE_LOGIN, b"first")
@@ -167,6 +272,233 @@ class TDSTests(unittest.TestCase):
         self.assertEqual(first_response["Data"], b"first")
         self.assertEqual(second_response["Type"], tds.TDS_TABULAR)
         self.assertEqual(second_response["Data"], b"second")
+
+    def test_mssql_constructor_preserves_legacy_positional_remote_name(self):
+        client = tds.MSSQL("server", 1444, "sql.example.com")
+
+        self.assertEqual(client.port, 1444)
+        self.assertEqual(client.remoteName, "sql.example.com")
+        self.assertIsNone(client.pipe_name)
+
+    def test_named_pipe_constructor_defaults_remote_host_to_address(self):
+        client = tds.MSSQL(
+            "10.0.0.5",
+            pipe_name=r"MSSQL$SQLEXPRESS\sql\query",
+            remoteName="sql.example.com",
+        )
+
+        self.assertEqual(client.remoteName, "sql.example.com")
+        self.assertEqual(client.remoteHost, "10.0.0.5")
+
+    def test_named_pipe_transport_settimeout_forwards_to_smb(self):
+        transport = tds.NamedPipeTransport("sql.example.com", "10.0.0.5", "pipe")
+        transport._smb = mock.Mock()
+
+        transport.settimeout(7)
+
+        transport._smb.setTimeout.assert_called_once_with(7)
+
+    def test_named_pipe_transport_uses_timeout_from_connect(self):
+        client = tds.MSSQL(
+            "10.0.0.5",
+            pipe_name=r"MSSQL$SQLEXPRESS\sql\query",
+            remoteName="sql.example.com",
+        )
+        client.connect(timeout=7)
+
+        with mock.patch.object(tds, "NamedPipeTransport") as transport_class:
+            client._create_named_pipe_transport("user", "password", "DOMAIN")
+
+        transport_class.return_value.connect.assert_called_once_with(7)
+
+    def test_named_pipe_transport_is_closed_when_authentication_fails(self):
+        client = tds.MSSQL(
+            "10.0.0.5",
+            pipe_name=r"MSSQL$SQLEXPRESS\sql\query",
+            remoteName="sql.example.com",
+        )
+
+        with mock.patch.object(tds, "NamedPipeTransport") as transport_class:
+            transport = transport_class.return_value
+            transport.authenticate_ntlm.side_effect = RuntimeError(
+                "authentication failed"
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "authentication failed"):
+                client._create_named_pipe_transport(
+                    "user", "password", "DOMAIN"
+                )
+
+        transport.close.assert_called_once_with()
+        self.assertEqual(client.socket, 0)
+
+    def test_named_pipe_disconnect_write_error_is_generic(self):
+        transport = tds.NamedPipeTransport("sql.example.com", "10.0.0.5", "pipe")
+        transport._smb = mock.Mock()
+        transport._smb.writeFile.side_effect = SessionError(tds.STATUS_PIPE_DISCONNECTED)
+
+        with self.assertRaisesRegex(ConnectionError, "while writing") as cm:
+            transport.sendall(b"data")
+
+        self.assertNotIn("ENCRYPT_STRICT", str(cm.exception))
+
+    def test_named_pipe_login_can_use_separate_smb_credentials(self):
+        client = tds.MSSQL(
+            "10.0.0.5",
+            pipe_name=r"MSSQL$SQLEXPRESS\sql\query",
+            remoteName="sql.example.com",
+        )
+        response = {"Encryption": tds.TDS_ENCRYPT_REQ}
+        client._create_named_pipe_transport = mock.Mock()
+        client._negotiate_encryption = mock.Mock(return_value=response)
+        client.sendTDS = mock.Mock()
+        client.recvTDS = mock.Mock(return_value={"Data": b""})
+        client.parseReply = mock.Mock(return_value={tds.TDS_LOGINACK_TOKEN: []})
+
+        result = client.login(
+            None,
+            "sql_user",
+            "sql_pass",
+            "",
+            useWindowsAuth=False,
+            smbUsername="smb_user",
+            smbPassword="smb_pass",
+            smbDomain="SMBDOM",
+        )
+
+        self.assertTrue(result)
+        client._create_named_pipe_transport.assert_called_once_with(
+            "smb_user",
+            "smb_pass",
+            "SMBDOM",
+            "",
+            "",
+            kerberos=False,
+        )
+
+    def test_named_pipe_kerberos_does_not_reuse_mssql_tgs_for_smb(self):
+        client = tds.MSSQL(
+            "10.0.0.5",
+            pipe_name=r"MSSQL$SQLEXPRESS\sql\query",
+            remoteName="sql.example.com",
+        )
+        sql_tgt = object()
+        sql_tgs = object()
+        client._create_named_pipe_transport = mock.Mock()
+        client._negotiate_encryption = mock.Mock(
+            side_effect=RuntimeError("stop after SMB setup")
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "stop after SMB setup"):
+            client.kerberosLogin(
+                None,
+                "sql_user",
+                "sql_pass",
+                "DOMAIN",
+                TGT=sql_tgt,
+                TGS=sql_tgs,
+                useCache=False,
+            )
+
+        client._create_named_pipe_transport.assert_called_once_with(
+            "sql_user",
+            "sql_pass",
+            "DOMAIN",
+            "",
+            "",
+            kerberos=True,
+            aesKey="",
+            kdcHost=None,
+            TGT=sql_tgt,
+            TGS=None,
+            useCache=False,
+        )
+
+    def test_named_pipe_kerberos_can_use_separate_smb_credentials(self):
+        client = tds.MSSQL(
+            "10.0.0.5",
+            pipe_name=r"MSSQL$SQLEXPRESS\sql\query",
+            remoteName="sql.example.com",
+        )
+        client._create_named_pipe_transport = mock.Mock()
+        client._negotiate_encryption = mock.Mock(
+            side_effect=RuntimeError("stop after SMB setup")
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "stop after SMB setup"):
+            client.kerberosLogin(
+                None,
+                "sql_user",
+                "sql_pass",
+                "DOMAIN",
+                smbUsername="smb_user",
+                smbPassword="smb_pass",
+                smbDomain="SMBDOM",
+            )
+
+        client._create_named_pipe_transport.assert_called_once_with(
+            "smb_user",
+            "smb_pass",
+            "SMBDOM",
+            "",
+            "",
+            kerberos=False,
+        )
+
+    @staticmethod
+    def _text_pointer_row_data(payload):
+        pointer = b"PTR!"
+        return (
+            bytes([len(pointer)])
+            + pointer
+            + (b"\x00" * 8)
+            + struct.pack("<L", len(payload))
+            + payload
+        )
+
+    def _parse_single_column_row(self, col_type, data):
+        client = tds.MSSQL("server")
+        client.colMeta = [{"Type": col_type, "Name": "value"}]
+        consumed = client.parseRow({"TokenType": tds.TDS_ROW_TOKEN, "Data": data})
+
+        self.assertEqual(consumed, len(data))
+        return client.rows[-1]["value"]
+
+    def test_parse_row_decodes_big_binary_hex_as_string(self):
+        value = self._parse_single_column_row(
+            tds.TDS_BIGVARBINTYPE,
+            struct.pack("<H", 3) + b"\x01\xab\xff",
+        )
+
+        self.assertEqual(value, "01abff")
+        self.assertIsInstance(value, str)
+
+    def test_parse_row_decodes_image_hex_as_string(self):
+        value = self._parse_single_column_row(
+            tds.TDS_IMAGETYPE,
+            self._text_pointer_row_data(b"\x01\xab\xff"),
+        )
+
+        self.assertEqual(value, "01abff")
+        self.assertIsInstance(value, str)
+
+    def test_parse_row_decodes_text_as_string(self):
+        value = self._parse_single_column_row(
+            tds.TDS_TEXTTYPE,
+            self._text_pointer_row_data(b"caf\xe9"),
+        )
+
+        self.assertEqual(value, "caf\xe9")
+        self.assertIsInstance(value, str)
+
+    def test_parse_row_decodes_big_char_as_string(self):
+        value = self._parse_single_column_row(
+            tds.TDS_BIGCHARTYPE,
+            struct.pack("<H", 10) + b"7         ",
+        )
+
+        self.assertEqual(value, "7         ")
+        self.assertIsInstance(value, str)
 
 
 class MSSQLSocksRelayTests(unittest.TestCase):

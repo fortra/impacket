@@ -22,8 +22,6 @@
 #   [ ] Parse li records, probable the same as the ri but couldn't find any to probe
 #
 
-from __future__ import division
-from __future__ import print_function
 import sys
 import re
 from binascii import unhexlify
@@ -46,6 +44,15 @@ REG_BINARY      = 0x03
 REG_DWORD       = 0x04
 REG_MULTISZ     = 0x07
 REG_QWORD       = 0x0b
+
+
+def format_multi_sz(valueData, separator='\n  '):
+    if isinstance(valueData, int):
+        return 'NULL'
+    if isinstance(valueData, bytes):
+        valueData = valueData.decode('utf-16le')
+    return valueData.rstrip('\x00').replace('\x00', separator)
+
 
 # Structs
 class REG_REGF(Structure):
@@ -180,7 +187,7 @@ class Registry(ABC):
         pass
 
     @abstractmethod
-    def printValue(self, valueType, valueData):
+    def printValue(self, valueType, valueData, multiSzSeparator='\n  '):
         pass
 
     @abstractmethod
@@ -200,13 +207,15 @@ class Registry(ABC):
         pass
 
 class saveRegistryParser(Registry):
-    def __init__(self, hive, isRemote = False):
+    def __init__(self, hive, isRemote=False, mode='r+b'):
         self.__hive = hive
         if isRemote is True:
             self.fd = self.__hive
             self.__hive.open()
         else:
-            self.fd = open(hive,'r+b')
+            if mode not in ('rb', 'r+b'):
+                raise ValueError("Local binary hive mode must be 'rb' or 'r+b'")
+            self.fd = open(hive, mode)
         data = self.fd.read(4096)
         self.__regf = REG_REGF(data)
         self.indent = ''
@@ -350,6 +359,9 @@ class saveRegistryParser(Registry):
         return None
 
     def __findSubKey(self, parentKey, subKey):
+        # Keys without subkeys have OffsetSubKeyLf set to -1 (0xffffffff)
+        if parentKey['NumSubKeys'] == 0 or parentKey['OffsetSubKeyLf'] < 0:
+            return None
         lf = self.__getBlock(parentKey['OffsetSubKeyLf'])
         if lf is not None:
             data = lf['HashRecords']
@@ -440,8 +452,13 @@ class saveRegistryParser(Registry):
 
         return parentKey
 
-    def printValue(self, valueType, valueData):
-        if valueType in [REG_SZ, REG_EXPAND_SZ, REG_MULTISZ]:
+    def printValue(self, valueType, valueData, multiSzSeparator='\n  '):
+        if valueType == REG_MULTISZ:
+            if isinstance(valueData, int):
+                print('NULL')
+            else:
+                print("%s" % format_multi_sz(valueData, separator=multiSzSeparator))
+        elif valueType in [REG_SZ, REG_EXPAND_SZ]:
             if isinstance(valueData, int):
                 print('NULL')
             else:
@@ -695,8 +712,13 @@ class exportRegistryParser(Registry):
         for subNode in list(node.childKeys.values()):
             self.__walkSubNodes(subNode)
 
-    def printValue(self, valueType, valueData):
-        if valueType in [REG_SZ, REG_EXPAND_SZ, REG_MULTISZ] :
+    def printValue(self, valueType, valueData, multiSzSeparator='\n  '):
+        if valueType == REG_MULTISZ:
+            if valueData == b'' or valueData == b'\x00\x00':
+                print('NULL')
+            else:
+                print("%s" % format_multi_sz(valueData, separator=multiSzSeparator))
+        elif valueType in [REG_SZ, REG_EXPAND_SZ] :
             if valueData == b'' or valueData == b'\x00\x00':
                 print('NULL')
             else:
@@ -773,11 +795,13 @@ class exportRegistryParser(Registry):
         return None
 
 # Factory function to create the appropriate registry parser
-def get_registry_parser(hive, isRemote=False):
+def get_registry_parser(hive, isRemote=False, mode='r+b'):
     """
     Factory function to instantiate the correct registry parser by auto-detecting the hive format.
     :param hive: Path to the registry hive file (str) or file-like object
     :param isRemote: Whether the hive is remote
+    :param mode: Access mode for local binary hives ('rb' to read, 'r+b' to edit).
+        Text exports are read-only. Remote files manage their own access.
     :return: An instance of saveRegistryParser or exportRegistryParser
     """
 
@@ -786,7 +810,7 @@ def get_registry_parser(hive, isRemote=False):
 
     if is_file_object:
         # secretsdump.RemoteFile 
-        return saveRegistryParser(hive, isRemote)
+        return saveRegistryParser(hive, isRemote, mode=mode)
     else:
         # File path (string)
         with open(hive, 'rb') as fd:
@@ -795,7 +819,7 @@ def get_registry_parser(hive, isRemote=False):
     # Decide which class to instantiate based on format detection
     if data[:4] == b'regf':
         # Binary hive format
-        return saveRegistryParser(hive, isRemote)
+        return saveRegistryParser(hive, isRemote, mode=mode)
 
     # Check for export format
     try:

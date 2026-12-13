@@ -49,11 +49,10 @@
 #   [ ] Transform the rest of the calls to structure
 #   [X] Implement TRANS/TRANS2 reassembly for list_path
 #
-from __future__ import division
-from __future__ import print_function
 
 import os
 import socket
+import warnings
 from binascii import a2b_hex
 import datetime
 from struct import pack, unpack, pack_into, error as StructError
@@ -61,7 +60,7 @@ from ctypes import BigEndianStructure, c_uint32
 from contextlib import contextmanager
 from pyasn1.type.univ import noValue
 
-from impacket import nmb, ntlm, nt_errors, LOG
+from impacket import nmb, ntlm, nt_errors, LOG, wintime
 from impacket.structure import Structure
 from impacket.spnego import SPNEGO_NegTokenInit, TypesMech, SPNEGO_NegTokenResp, ASN1_OID, asn1encode, ASN1_AID
 from impacket.krb5.gssapi import KRB5_AP_REQ
@@ -92,6 +91,7 @@ ATTR_READONLY                    = 0x001
 ATTR_TEMPORARY                   = 0x100
 ATTR_DIRECTORY                   = 0x010
 ATTR_SYSTEM                      = 0x004
+ATTR_REPARSE_POINT               = 0x400
 
 # Service Type
 SERVICE_DISK                     = 'A:'
@@ -628,32 +628,22 @@ class UnsupportedFeature(Exception):
 
 # Add basic filetime conversion helper methods.
 def POSIXtoFT(t):
-    """
-    Helper method that converts POSIX timestamps to FILETIME timestamps.
-    
-    :param int t: POSIX timestamp - can be retrieved from datetime library.
-    
-    :return int: FILETIME timestamp representing the given POSIX timestamp.
-    """
-    
-    t *= 10000000
-    t += 116444736000000000
-    
-    return int(t)
+    warnings.warn(
+        'POSIXtoFT() is deprecated and will be removed in the next version of Impacket; '
+        'use impacket.wintime.posix_to_filetime() instead.',
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return wintime.posix_to_filetime(t)
 
 def FTtoPOSIX(t):
-    """
-    Helper method that converts FILETIME timestamps to POSIX timestamps.
-    
-    :param int t: FILETIME timestamp.
-    
-    :return int: POSIX timestamp representing the given FILETIME timestamp.
-    """
-    
-    t -= 116444736000000000
-    t //= 10000000
-    
-    return int(t)
+    warnings.warn(
+        'FTtoPOSIX() is deprecated and will be removed in the next version of Impacket; '
+        'use impacket.wintime.filetime_to_posix() instead.',
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return wintime.filetime_to_posix(t)
 
 # Define SMB Standard DateTime Data according to (2.2.1.4 Time)
 class SMBDateStruct(BigEndianStructure):
@@ -952,6 +942,9 @@ class SharedFile:
 
     def is_system(self):
         return self.__attribs & ATTR_SYSTEM
+
+    def is_reparse_point(self):
+        return self.__attribs & ATTR_REPARSE_POINT
 
     def get_shortname(self):
         return self.__shortname
@@ -3488,6 +3481,7 @@ class SMB(object):
         if TGT is None:
             if TGS is None:
                 tgt, cipher, oldSessionKey, sessionKey = getKerberosTGT(userName, password, domain, lmhash, nthash, aesKey, kdcHost)
+                TGT = {'KDC_REP': tgt, 'cipher': cipher, 'sessionKey': sessionKey}
         else:
             tgt = TGT['KDC_REP']
             cipher = TGT['cipher']
@@ -3498,6 +3492,7 @@ class SMB(object):
         if TGS is None:
             serverName = Principal('cifs/%s' % self.__remote_name, type=constants.PrincipalNameType.NT_SRV_INST.value)
             tgs, cipher, oldSessionKey, sessionKey = getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey)
+            TGS = {'KDC_REP': tgs, 'cipher': cipher, 'sessionKey': sessionKey}
         else:
             tgs = TGS['KDC_REP']
             cipher = TGS['cipher']
@@ -3605,6 +3600,10 @@ class SMB(object):
             if flags2 & SMB.FLAGS2_UNICODE:
                 self.__flags2 |= SMB.FLAGS2_UNICODE
 
+            # Persist the TGT/ST so callers can reuse them through getCredentials()
+            self.__TGT = TGT
+            self.__TGS = TGS
+
             return 1
         else:
             raise Exception('Error: Could not login successfully')
@@ -3671,6 +3670,8 @@ class SMB(object):
                 LOG.debug("Session setup response parsing failed: %s", e)
                 raise SessionError("Authentication failed: invalid or truncated server response", 0x006D, 0xC000, 1, None)
             respToken = SPNEGO_NegTokenResp(sessionData['SecurityBlob'])
+            if respToken.isNegoExSelected():
+                raise NotImplementedError('NEGOEX / PKU2U authentication is not implemented yet')
 
             # Let's parse some data and keep it to ourselves in case it is asked
             ntlmChallenge = ntlm.NTLMAuthChallenge(respToken['ResponseToken'])

@@ -18,8 +18,6 @@
 # Author:
 #   Alberto Solino (@agsolino)
 #
-from __future__ import division
-from __future__ import print_function
 from datetime import datetime, timezone
 import os
 from struct import pack, unpack, calcsize
@@ -177,16 +175,18 @@ class Principal:
     def fromPrincipal(self, principal):
         self.header['name_type'] = principal.type
         self.header['num_components'] = len(principal.components)
+        self.realm = self.toCountedOctetString(principal.realm)
+        self.components = [self.toCountedOctetString(c) for c in principal.components]
+
+    @staticmethod
+    def toCountedOctetString(value):
+        # Principal parts are stored as UTF-8 bytes: length is a byte count, and a str would otherwise be packed as latin-1
+        if not isinstance(value, bytes):
+            value = value.encode('utf-8')
         octetString = CountedOctetString()
-        octetString['length'] = len(principal.realm)
-        octetString['data'] = principal.realm
-        self.realm = octetString
-        self.components = []
-        for c in principal.components:
-            octetString = CountedOctetString()
-            octetString['length'] = len(c)
-            octetString['data'] = c
-            self.components.append(octetString)
+        octetString['length'] = len(value)
+        octetString['data'] = value
+        return octetString
 
     def toPrincipal(self):
         return types.Principal(self.prettyPrint(), type=self.header['name_type'])
@@ -215,8 +215,8 @@ class Credential:
         )
 
     def __init__(self, data=None, ccache_version=None):
-        self.addresses = ()
-        self.authData = ()
+        self.addresses = []
+        self.authData = []
         self.header = None
         self.ticket = None
         self.secondTicket = None
@@ -228,7 +228,6 @@ class Credential:
                 self.header = self.CredentialHeaderV4(data)
 
             data = data[len(self.header):]
-            self.addresses = []
             for address in range(self.header['num_address']):
                 ad = Address(data)
                 data = data[len(ad):]
@@ -321,6 +320,7 @@ class Credential:
         tgt['KDC_REP'] = encoder.encode(tgt_rep)
         tgt['cipher'] = cipher
         tgt['sessionKey'] = crypto.Key(cipher.enctype, self['key']['keyvalue'])
+        tgt['client'] = self['client']
         return tgt
 
     def toTGS(self, newSPN=None):
@@ -428,12 +428,28 @@ class CCache:
                 # Let's search for any TGT/TGS that matches the server w/o the SPN's service type/port, returns
                 # the first one
                 # If server has no '/' we assume it's a ST from S4U2Self without a service type
-                if c['server'].prettyPrint().find(b'/') >=0:
-                    # Let's take the port out for comparison
-                    cachedSPN = (c['server'].prettyPrint().upper().split(b'/')[1].split(b'@')[0].split(b':')[0] + b'@' + c['server'].prettyPrint().upper().split(b'/')[1].split(b'@')[1])
-                    searchSPN = '%s@%s' % (server.upper().split('/')[1].split('@')[0].split(':')[0],
-                                               server.upper().split('/')[1].split('@')[1])
-                    if cachedSPN == b(searchSPN):
+                if c['server'].prettyPrint().find(b'/') >= 0:
+                    # Match both service/host@REALM and service/host/domain@REALM.
+                    # Seen when a service ticket is dumped from LSASS memory (e.g. via
+                    # Rubeus' `dump` command) rather than requested fresh - Windows caches
+                    # such tickets with the domain suffix appended as an extra SPN
+                    # component, e.g. LDAP/dc.domain.local/domain.local@REALM
+                    cachedParts = c['server'].prettyPrint().upper().split(b'/')
+                    cachedHost = cachedParts[1].split(b'@')[0].split(b':', 1)[0]
+                    cachedRealm = cachedParts[-1].split(b'@')[-1]
+
+                    serverParts = server.upper().split('/')
+                    searchHost = b(serverParts[1].split('@')[0].split(':', 1)[0])
+                    searchRealm = b(serverParts[-1].split('@')[-1])
+
+                    hostsMatch = cachedHost == searchHost
+
+                    # Allow short-name/FQDN matching only when at least one
+                    # side is actually an unqualified hostname.
+                    if not hostsMatch and (b'.' not in cachedHost or b'.' not in searchHost):
+                        hostsMatch = cachedHost.split(b'.', 1)[0] == searchHost.split(b'.', 1)[0]
+
+                    if hostsMatch and cachedRealm == searchRealm:
                         LOG.debug('Returning cached credential for %s' % c['server'].prettyPrint().upper().decode('utf-8'))
                         return c
                 else:
@@ -445,6 +461,36 @@ class CCache:
                         return c
 
         return None
+
+    def getInterRealmTGT(self, domain, targetRealm=None):
+        """
+        Returns an inter-realm (referral) TGT issued by domain, that is a
+        krbtgt/<otherRealm>@<domain> credential. Such a TGT is only usable against
+        <otherRealm>'s KDC, which getKerberosTGS() takes care of.
+
+        :param domain: the realm that issued the referral TGT
+        :param targetRealm: preferred <otherRealm>, to choose when the cache holds several
+
+        :return: the matching Credential, or None
+        """
+        domain = domain.upper()
+        targetRealm = targetRealm.upper() if targetRealm else None
+
+        tgts = {}
+        for c in self.credentials:
+            server = c['server'].prettyPrint().decode('utf-8', 'replace').upper()
+            if server.count('/') != 1 or server.count('@') != 1 or not server.startswith('KRBTGT/'):
+                continue
+            serviceRealm, ticketRealm = server[len('KRBTGT/'):].split('@')
+            if ticketRealm == domain and serviceRealm != domain:
+                tgts.setdefault(serviceRealm, c)
+
+        if not tgts:
+            return None
+
+        serviceRealm = targetRealm if targetRealm in tgts else sorted(tgts)[0]
+        LOG.debug('Returning inter-realm TGT krbtgt/%s@%s' % (serviceRealm, domain))
+        return tgts[serviceRealm]
 
     def toTimeStamp(self, dt, epoch=datetime(1970,1,1)):
         td = dt - epoch
@@ -641,6 +687,11 @@ class CCache:
         if creds is None:
             principal = 'krbtgt/%s@%s' % (domain.upper(), domain.upper())
             creds = ccache.getCredential(principal)
+            if creds is None:
+                targetHost = target.split('/')[-1].split('@')[0].split(':', 1)[0]
+                # the target's DNS suffix is only a hint, used to choose between several referral TGTs
+                targetRealm = targetHost.split('.', 1)[1] if '.' in targetHost else None
+                creds = ccache.getInterRealmTGT(domain, targetRealm)
             if creds is not None:
                 LOG.debug('Using TGT from cache')
                 TGT = creds.toTGT()

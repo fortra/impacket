@@ -138,7 +138,11 @@ class IPDecoder(Decoder):
             i.set_ip_len(len(aBuffer))
             end = i.get_ip_len()
 
-        if i.get_ip_p() == ImpactPacket.UDP.protocol:
+        # Only the first fragment starts with the upper-layer header
+        if i.get_ip_offmask():
+            self.data_decoder = DataDecoder()
+            packet = self.data_decoder.decode(aBuffer[off:end])
+        elif i.get_ip_p() == ImpactPacket.UDP.protocol:
             self.udp_decoder = UDPDecoder()
             packet = self.udp_decoder.decode(aBuffer[off:end])
         elif i.get_ip_p() == ImpactPacket.TCP.protocol:
@@ -963,10 +967,28 @@ class BootpDecoder(Decoder):
         pass
 
     def decode(self, aBuffer):
+        # RFC 1542 section 2.1 requires a BOOTP message to be at least 300 octets (the
+        # 236-byte fixed header of RFC 951 plus its 64-byte vend field) and says shorter
+        # messages MUST be discarded. Decode them on a best-effort basis instead of
+        # crashing, but warn that the message is non-conformant. See issue #1900.
+        if len(aBuffer) < 236:
+            # Not even the fixed header is complete, so BootpPacket() would raise
+            # struct.error part-way through unpacking it. Zero-pad the message so the
+            # fields that did arrive can still be decoded.
+            LOG.warning('BOOTP message is %d bytes and does not hold the complete 236-byte fixed '
+                        'header; zero-padding it to decode the fields that are present '
+                        '(RFC 1542 section 2.1 requires at least 300 octets)' % len(aBuffer))
+            aBuffer = bytes(aBuffer) + b'\x00' * (236 - len(aBuffer))
+        elif len(aBuffer) < 300:
+            LOG.warning('BOOTP message is %d bytes, shorter than the 300-octet minimum required by '
+                        'RFC 1542 section 2.1; decoding it on a best-effort basis' % len(aBuffer))
         d = dhcp.BootpPacket(aBuffer)
         self.set_decoded_protocol( d )
         off = len(d.getData())
-        if dhcp.DhcpPacket(aBuffer[off:])['cookie'] == dhcp.DhcpPacket.MAGIC_NUMBER:
+        # A truncated message may not carry the 4-byte DHCP magic cookie at all, so only
+        # read it when enough trailing bytes are present, otherwise DhcpPacket() raises
+        # struct.error while unpacking the cookie field.
+        if len(aBuffer) - off >= 4 and dhcp.DhcpPacket(aBuffer[off:])['cookie'] == dhcp.DhcpPacket.MAGIC_NUMBER:
             self.data_decoder = DHCPDecoder()
             packet = self.data_decoder.decode(aBuffer[off:])
             d.contains(packet)

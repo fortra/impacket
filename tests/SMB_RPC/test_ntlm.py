@@ -8,7 +8,6 @@
 # of the Apache Software License. See the accompanying LICENSE file
 # for more information.
 #
-from __future__ import print_function
 import unittest
 import struct
 
@@ -228,6 +227,7 @@ class NTLMTests(unittest.TestCase):
         print("Flags")
         hexdump(struct.pack('<L',flags))
         print("\n")
+
         print("4.2.4.1.1 NTOWFv2 and LMOWFv2")
         res = ntlm.NTOWFv2(self.user,self.password,self.domain)
         hexdump(res)
@@ -304,6 +304,24 @@ class NTLMTests(unittest.TestCase):
         #raise
         print("\n")
 
+    def test_ntlmv2_mic_is_advertised(self):
+        target_info = ntlm.AV_PAIRS()
+        target_info[ntlm.NTLMSSP_AV_DNS_HOSTNAME] = self.serverName.encode('utf-16le')
+        target_info[ntlm.NTLMSSP_AV_TIME] = self.time
+
+        nt_response, _, _ = ntlm.computeResponseNTLMv2(
+            self.flags, self.serverChallenge, self.clientChallenge, target_info.getData(),
+            self.domain, self.user, self.password, include_mic=True)
+
+        # Skip NTProofStr (16 bytes) and the fixed NTLMv2 client challenge fields (28 bytes).
+        response_av_pairs = ntlm.AV_PAIRS(nt_response[44:])
+        av_flags = struct.unpack('<L', response_av_pairs[ntlm.NTLMSSP_AV_FLAGS][1])[0]
+
+        self.assertEqual(
+            av_flags & ntlm.MSV_AV_FLAGS_MIC_PRESENT,
+            ntlm.MSV_AV_FLAGS_MIC_PRESENT,
+        )
+
     def test_av_pairs_container_protocol(self):
         av_pairs = ntlm.AV_PAIRS()
         av_pairs[ntlm.NTLMSSP_AV_DOMAINNAME] = self.domain.encode('utf-16le')
@@ -311,6 +329,49 @@ class NTLMTests(unittest.TestCase):
         self.assertIn(ntlm.NTLMSSP_AV_DOMAINNAME,av_pairs)
         self.assertNotIn(ntlm.NTLMSSP_AV_DNS_DOMAINNAME,av_pairs)
         self.assertEqual(list(av_pairs), [ntlm.NTLMSSP_AV_DOMAINNAME])
+
+    def test_high_level_functions_decode_bytes_arguments(self):
+        class TrackedBytes(bytes):
+            def __new__(cls, value):
+                instance = super(TrackedBytes, cls).__new__(cls, value)
+                instance.decode_called = False
+                return instance
+
+            def decode(self, encoding):
+                self.decode_called = True
+                return super(TrackedBytes, self).decode(encoding)
+
+        workstation = TrackedBytes(b'workstation')
+        type1_domain = TrackedBytes(b'domain')
+        type1 = ntlm.getNTLMSSPType1(workstation, type1_domain)
+        self.assertEqual(type1.getWorkstation(), 'workstation')
+        self.assertTrue(workstation.decode_called)
+        self.assertTrue(type1_domain.decode_called)
+
+        user = TrackedBytes(b'user')
+        password = TrackedBytes(b'password')
+        type3_domain = TrackedBytes(b'domain')
+
+        class NormalizationComplete(Exception):
+            pass
+
+        def stop_after_normalization(_):
+            raise NormalizationComplete()
+
+        original_challenge = ntlm.NTLMAuthChallenge
+        ntlm.NTLMAuthChallenge = stop_after_normalization
+        try:
+            with self.assertRaises(NormalizationComplete):
+                ntlm.getNTLMSSPType3(type1, None, user, password, type3_domain)
+        finally:
+            ntlm.NTLMAuthChallenge = original_challenge
+
+        self.assertTrue(user.decode_called)
+        self.assertTrue(password.decode_called)
+        self.assertTrue(type3_domain.decode_called)
+
+    def test_compute_nthash_accepts_text_and_bytes(self):
+        self.assertEqual(ntlm.compute_nthash('Password'), ntlm.compute_nthash(b'Password'))
 
     def __pack_and_parse(self, message, expected):
         data = message.getData()

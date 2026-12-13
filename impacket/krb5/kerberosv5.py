@@ -33,7 +33,7 @@ from impacket.krb5.asn1 import AS_REQ, AP_REQ, TGS_REQ, KERB_PA_PAC_REQUEST, KRB
     EncryptedData, Authenticator, EncASRepPart, EncTGSRepPart, seq_set, seq_set_iter, KERB_ERROR_DATA, METHOD_DATA, \
     ETYPE_INFO2, ETYPE_INFO, AP_REP, EncAPRepPart, KERB_SUPERSEDED_BY_USER
 from impacket.krb5.types import KerberosTime, Principal, Ticket
-from impacket.krb5.gssapi import CheckSumField, GSS_C_DCE_STYLE, GSS_C_MUTUAL_FLAG, GSS_C_REPLAY_FLAG, \
+from impacket.krb5.gssapi import GSSAPI, CheckSumField, GSS_C_DCE_STYLE, GSS_C_MUTUAL_FLAG, GSS_C_REPLAY_FLAG, \
     GSS_C_SEQUENCE_FLAG, GSS_C_CONF_FLAG, GSS_C_INTEG_FLAG
 from impacket.krb5 import constants
 from impacket.krb5.crypto import Key, _enctype_table, InvalidChecksum
@@ -50,7 +50,37 @@ except NotImplementedError:
     rand = random
     pass
 
-def sendReceive(data, host, kdcHost, port=88):
+# TGS request etypes describe the session keys the client can use for the
+# requested ticket. They are independent from the enctype of the TGT session
+# key used to protect the request.
+DEFAULT_TGS_ENCTYPES = (
+    int(constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value),
+    int(constants.EncryptionTypes.aes128_cts_hmac_sha1_96.value),
+    int(constants.EncryptionTypes.rc4_hmac.value),
+    int(constants.EncryptionTypes.des3_cbc_sha1_kd.value),
+    int(constants.EncryptionTypes.des_cbc_md5.value),
+)
+
+RC4_PREFERRED_TGS_ENCTYPES = (
+    int(constants.EncryptionTypes.rc4_hmac.value),
+    int(constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value),
+    int(constants.EncryptionTypes.aes128_cts_hmac_sha1_96.value),
+    int(constants.EncryptionTypes.des3_cbc_sha1_kd.value),
+    int(constants.EncryptionTypes.des_cbc_md5.value),
+)
+
+
+def getKerberosTGSRequestEnctypes(etypes=None):
+    if etypes is None:
+        return DEFAULT_TGS_ENCTYPES
+
+    normalizedEtypes = tuple(int(getattr(etype, 'value', etype)) for etype in etypes)
+    if len(normalizedEtypes) == 0:
+        raise ValueError('At least one TGS request enctype must be specified')
+    return normalizedEtypes
+
+
+def sendReceive(data, host, kdcHost, port=88, timeout=None):
     if kdcHost is None:
         targetHost = host
     else:
@@ -62,7 +92,9 @@ def sendReceive(data, host, kdcHost, port=88):
     try:
         af, socktype, proto, canonname, sa = socket.getaddrinfo(targetHost, port, 0, socket.SOCK_STREAM)[0]
         s = socket.socket(af, socktype, proto)
+        s.settimeout(timeout)
         s.connect(sa)
+        s.settimeout(None)
     except socket.error as e:
         raise socket.error("Connection error (%s:%s)" % (targetHost, port), e)
 
@@ -94,7 +126,12 @@ def sendReceive(data, host, kdcHost, port=88):
 
     return r
 
-def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcHost=None, requestPAC=True, serverName=None, kerberoast_no_preauth=False):
+def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcHost=None, requestPAC=True, serverName=None, kerberoast_no_preauth=False, timeout=None, certificate=None):
+
+    if certificate is not None:
+        # PKINIT : the reply key comes from the certificate exchange, there is no long term key involved
+        from impacket.krb5.pkinit import getKerberosTGTPKINIT
+        return getKerberosTGTPKINIT(clientName, domain, certificate, kdcHost=kdcHost, requestPAC=requestPAC, serverName=serverName, timeout=timeout)
 
     # Convert to binary form, just in case we're receiving strings
     if isinstance(lmhash, str):
@@ -187,14 +224,14 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
     message = encoder.encode(asReq)
 
     try:
-        r = sendReceive(message, domain, kdcHost)
+        r = sendReceive(message, domain, kdcHost, timeout=timeout)
     except KerberosError as e:
         if e.getErrorCode() == constants.ErrorCodes.KDC_ERR_ETYPE_NOSUPP.value:
             if supportedCiphers[0] in (constants.EncryptionTypes.aes128_cts_hmac_sha1_96.value, constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value) and aesKey == b'':
                 supportedCiphers = (int(constants.EncryptionTypes.rc4_hmac.value),)
                 seq_set_iter(reqBody, 'etype', supportedCiphers)
                 message = encoder.encode(asReq)
-                r = sendReceive(message, domain, kdcHost)
+                r = sendReceive(message, domain, kdcHost, timeout=timeout)
             else:
                 raise
         else:
@@ -256,6 +293,11 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
         key = Key(cipher.enctype, nthash)
     elif aesKey != b'':
         key = Key(cipher.enctype, aesKey)
+    elif enctype not in encryptionTypesData:
+        # No salt for this etype (e.g. no AES key on the account), fall back to RC4.
+        from impacket.ntlm import compute_lmhash, compute_nthash
+        return getKerberosTGT(clientName, password, domain, compute_lmhash(password), compute_nthash(password),
+                              aesKey, kdcHost, requestPAC, serverName, kerberoast_no_preauth, timeout)
     else:
         key = cipher.string_to_key(password, encryptionTypesData[enctype], None)
 
@@ -320,14 +362,14 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
         seq_set_iter(reqBody, 'etype', ( (int(cipher.enctype),)))
 
         try:
-            tgt = sendReceive(encoder.encode(asReq), domain, kdcHost)
+            tgt = sendReceive(encoder.encode(asReq), domain, kdcHost, timeout=timeout)
         except Exception as e:
             if str(e).find('KDC_ERR_ETYPE_NOSUPP') >= 0:
                 if lmhash == b'' and nthash == b'' and (aesKey == b'' or aesKey is None):
                     from impacket.ntlm import compute_lmhash, compute_nthash
                     lmhash = compute_lmhash(password)
                     nthash = compute_nthash(password)
-                    return getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey, kdcHost, requestPAC)
+                    return getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey, kdcHost, requestPAC, timeout=timeout)
             raise
 
 
@@ -366,7 +408,9 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
 
     return tgt, cipher, key, sessionKey
 
-def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew = False):
+def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew = False, etypes = None, timeout=None):
+
+    requestEtypes = getKerberosTGSRequestEnctypes(etypes)
 
     # Decode the TGT
     try:
@@ -378,6 +422,11 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
     # Extract the ticket from the TGT
     ticket = Ticket()
     ticket.from_asn1(decodedTGT['ticket'])
+
+    # An inter-realm TGT is only accepted by the realm its krbtgt names, not by the realm that issued it
+    tgtService = ticket.service_principal
+    if len(tgtService.components) == 2 and tgtService.components[0].lower() == 'krbtgt' and tgtService.realm.upper() == domain:
+        domain = tgtService.components[1].upper()
 
     apReq = AP_REQ()
     apReq['pvno'] = 5
@@ -442,18 +491,10 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
 
     reqBody['till'] = KerberosTime.to_asn1(now)
     reqBody['nonce'] = rand.getrandbits(31)
-    seq_set_iter(reqBody, 'etype',
-                      (
-                          int(constants.EncryptionTypes.rc4_hmac.value),
-                          int(constants.EncryptionTypes.des3_cbc_sha1_kd.value),
-                          int(constants.EncryptionTypes.des_cbc_md5.value),
-                          int(cipher.enctype)
-                       )
-                )
+    seq_set_iter(reqBody, 'etype', requestEtypes)
 
     message = encoder.encode(tgsReq)
-
-    r = sendReceive(message, domain, kdcHost)
+    r = sendReceive(message, domain, kdcHost, timeout=timeout)
 
     # Get the session key
 
@@ -483,13 +524,20 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
     else:
         # Let's extract the Ticket, change the domain and keep asking
         domain = spn.components[1]
-        return getKerberosTGS(serverName, domain, kdcHost, r, cipher, newSessionKey)
+        return getKerberosTGS(serverName, domain, kdcHost, r, cipher, newSessionKey, etypes=requestEtypes, timeout=timeout)
 
 ################################################################################
 # DCE RPC Helpers
 ################################################################################
+# What getKerberosType1() negotiates, getKerberosType3() needs both to compute the SPNEGO mechListMIC
+KERBEROS_TYPE1_MECH_TYPES = [TypesMech['MS KRB5 - Microsoft Kerberos 5']]
+KERBEROS_TYPE1_SEQ_NUMBER = 0
+
 def getKerberosType3(cipher, sessionKey, auth_data):
     negTokenResp = SPNEGO_NegTokenResp(auth_data)
+    if negTokenResp.isNegoExSelected():
+        raise NotImplementedError('NEGOEX authentication is not supported in Kerberos Type 3 processing')
+
     # If DCE_STYLE = FALSE
     #ap_rep = decoder.decode(negTokenResp['ResponseToken'][16:], asn1Spec=AP_REP())[0]
     try:
@@ -533,6 +581,11 @@ def getKerberosType3(cipher, sessionKey, auth_data):
 
     resp = SPNEGO_NegTokenResp()
     resp['ResponseToken'] = encoder.encode(ap_rep)
+    # RFC 4178 5: Windows Server vNext rejects the last leg without a mechListMIC, signed with the acceptor subkey
+    negTokenInit = SPNEGO_NegTokenInit()
+    negTokenInit['MechTypes'] = KERBEROS_TYPE1_MECH_TYPES
+    resp['mechListMIC'] = GSSAPI(cipher).GSS_GetMIC(sessionKey2, negTokenInit.getMechTypesDER(), KERBEROS_TYPE1_SEQ_NUMBER,
+                                                    pad=False)
 
     return cipher, sessionKey2, resp.getData()
 
@@ -624,7 +677,7 @@ def getKerberosType1(username, password, domain, lmhash, nthash, aesKey='', TGT 
     blob = SPNEGO_NegTokenInit()
 
     # Kerberos
-    blob['MechTypes'] = [TypesMech['MS KRB5 - Microsoft Kerberos 5']]
+    blob['MechTypes'] = KERBEROS_TYPE1_MECH_TYPES
 
     # Let's extract the ticket from the TGS
     tgs = decoder.decode(tgs, asn1Spec = TGS_REP())[0]
@@ -660,7 +713,7 @@ def getKerberosType1(username, password, domain, lmhash, nthash, aesKey='', TGT 
     chkField['Flags'] = GSS_C_CONF_FLAG | GSS_C_INTEG_FLAG | GSS_C_SEQUENCE_FLAG | GSS_C_REPLAY_FLAG | GSS_C_MUTUAL_FLAG | GSS_C_DCE_STYLE
     #chkField['Flags'] = GSS_C_INTEG_FLAG | GSS_C_SEQUENCE_FLAG | GSS_C_REPLAY_FLAG | GSS_C_MUTUAL_FLAG | GSS_C_DCE_STYLE
     authenticator['cksum']['checksum'] = chkField.getData()
-    authenticator['seq-number'] = 0
+    authenticator['seq-number'] = KERBEROS_TYPE1_SEQ_NUMBER
     encodedAuthenticator = encoder.encode(authenticator)
 
     # Key Usage 11

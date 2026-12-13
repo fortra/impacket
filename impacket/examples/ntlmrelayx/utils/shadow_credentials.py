@@ -7,6 +7,8 @@ import time
 import hashlib
 import binascii
 import os
+import json
+import codecs
 
 # code based on:
 # 
@@ -18,8 +20,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.backends import default_backend
 from Cryptodome.IO import PEM
-from cryptography.hazmat.primitives.serialization import pkcs12
-
+from cryptography.hazmat.primitives.serialization import pkcs12, _KeySerializationEncryption, PrivateFormat
+from pyasn1.type.char import UTF8String
+from pyasn1.codec.der.encoder import encode as der_encode
 
 def getTicksNow():
     # https://learn.microsoft.com/en-us/dotnet/api/system.datetime.ticks?view=net-5.0#system-datetime-ticks
@@ -31,7 +34,7 @@ def getTicksNow():
 def getDeviceId():
     return uuid.uuid4().bytes
 
-def createSelfSignedX509Certificate(subject,kSize=2048):
+def createSelfSignedX509Certificate(subject, kSize=2048, domain=""):
     key = rsa.generate_private_key(
         public_exponent=65537,
         key_size=kSize,
@@ -58,7 +61,18 @@ def createSelfSignedX509Certificate(subject,kSize=2048):
         now + datetime.timedelta(days=3650)  # 10 years
     ).add_extension(
         x509.BasicConstraints(ca=True, path_length=None), critical=True,
-    ).sign(key, hashes.SHA256()
+    )
+
+    if domain != "":
+        san = x509.SubjectAlternativeName([
+            x509.OtherName(
+                x509.ObjectIdentifier("1.3.6.1.4.1.311.20.2.3"),
+                der_encode(UTF8String(f"{subject}@{domain}"))
+            )
+        ])
+        cert = cert.add_extension(san, critical=False)
+    
+    cert = cert.sign(key, hashes.SHA256()
     )
 
     return key,cert
@@ -123,6 +137,29 @@ def toDNWithBinary2String( binaryData, owner ):
     hexdata = binascii.hexlify(binaryData).decode("UTF-8")
     return "B:%d:%s:%s" % (len(binaryData)*2,hexdata,owner)
 
+def backupKeyCredentialsToJSON(target_name, existing_values, output_path=None):
+    if output_path is None:
+        sanitized_target_name = target_name.replace('\\', '_').replace('/', '_').replace(':', '_')
+        output_path = '%s-keycredential.json' % sanitized_target_name
+    elif not output_path.lower().endswith('.json'):
+        output_path = '%s.json' % output_path
+
+    backup_dir = os.path.dirname(output_path)
+    if backup_dir and not os.path.exists(backup_dir):
+        os.makedirs(backup_dir, exist_ok=True)
+
+    key_credentials = []
+    for key_credential_value in existing_values:
+        if isinstance(key_credential_value, bytes):
+            key_credential_value = key_credential_value.decode('utf-8', errors='replace')
+        key_credentials.append(key_credential_value)
+
+    with codecs.open(output_path, 'w', encoding='utf-8') as backup_file:
+        json.dump({'keyCredentials': key_credentials}, backup_file, indent=4)
+
+    return len(key_credentials), output_path
+
+
 def exportPFX(certificate,key,path_to_file,password):
     if len(os.path.dirname(path_to_file)) != 0:
         if not os.path.exists(os.path.dirname(path_to_file)):
@@ -134,7 +171,7 @@ def exportPFX(certificate,key,path_to_file,password):
         key=key,
         cert=certificate,
         cas=None,
-        encryption_algorithm=serialization.BestAvailableEncryption(password.encode())
+        encryption_algorithm=_KeySerializationEncryption(PrivateFormat.PKCS12, password.encode(), kdf_rounds=None, hmac_hash=None, key_cert_algorithm=None)
     )
 
     with open(path_to_file + ".pfx", "wb") as f:
