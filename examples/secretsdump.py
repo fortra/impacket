@@ -257,7 +257,7 @@ class DumpSecrets:
                         self.__noLMHash = self.__remoteOps.checkNoLMHashPolicy()
                 except Exception as e:
                     self.__canProcessSAMLSA = False
-                    if str(e).find('STATUS_USER_SESSION_DELETED') and os.getenv('KRB5CCNAME') is not None \
+                    if str(e).find('STATUS_USER_SESSION_DELETED') >= 0 and os.getenv('KRB5CCNAME') is not None \
                             and self.__doKerberos is True:
                         # Giving some hints here when SPN target name validation is set to something different to Off
                         # This will prevent establishing SMB connections using TGS for SPNs different to cifs/
