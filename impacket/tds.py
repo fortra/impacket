@@ -628,6 +628,13 @@ class TDS_RETURNSTATUS(Structure):
     )
 
 
+class TDS_RETURNVALUE(Structure):
+    structure = (
+        ("TokenType", "<B"),
+        ("Data", ":"),
+    )
+
+
 class TDS_INFO_ERROR(Structure):
     structure = (
         ("TokenType", "<B"),
@@ -2683,6 +2690,144 @@ class MSSQL:
 
         return origDataLen - len(data)
 
+    def _parse_type_info(self, data, include_part_table_name=False):
+        colType = struct.unpack("<B", data[:1])[0]
+        data = data[1:]
+        if colType in (
+            TDS_BITTYPE,
+            TDS_INT1TYPE,
+            TDS_INT2TYPE,
+            TDS_INT8TYPE,
+            TDS_DATETIMETYPE,
+            TDS_DATETIM4TYPE,
+            TDS_FLT4TYPE,
+            TDS_FLT8TYPE,
+            TDS_MONEYTYPE,
+            TDS_MONEY4TYPE,
+            TDS_DATENTYPE,
+            TDS_INT4TYPE,
+        ):
+            typeData = ""
+        elif colType in (
+            TDS_INTNTYPE,
+            TDS_TIMENTYPE,
+            TDS_DATETIME2NTYPE,
+            TDS_DATETIMEOFFSETNTYPE,
+            TDS_FLTNTYPE,
+            TDS_MONEYNTYPE,
+            TDS_GUIDTYPE,
+            TDS_BITNTYPE,
+            TDS_DATETIMNTYPE,
+        ):
+            typeData = data[0]
+            data = data[1:]
+        elif colType in (
+            TDS_BIGVARBINTYPE,
+            TDS_BIGBINARYTYPE,
+            TDS_NCHARTYPE,
+            TDS_NVARCHARTYPE,
+            TDS_BIGVARCHRTYPE,
+            TDS_BIGCHARTYPE,
+        ):
+            typeData = struct.unpack("<H", data[:2])[0]
+            data = data[2:]
+        elif colType in (TDS_DECIMALNTYPE, TDS_NUMERICNTYPE, TDS_DECIMALTYPE):
+            typeData = data[:3]
+            data = data[3:]
+        elif colType in (
+            TDS_IMAGETYPE,
+            TDS_TEXTTYPE,
+            TDS_XMLTYPE,
+            TDS_SSVARIANTTYPE,
+            TDS_NTEXTTYPE,
+        ):
+            typeData = struct.unpack("<L", data[:4])[0]
+            data = data[4:]
+        else:
+            raise Exception("Unsupported data type: 0x%x" % colType)
+
+        if colType in (
+            TDS_NTEXTTYPE,
+            TDS_BIGCHARTYPE,
+            TDS_BIGVARCHRTYPE,
+            TDS_NCHARTYPE,
+            TDS_NVARCHARTYPE,
+            TDS_TEXTTYPE,
+        ):
+            # Skip collation
+            data = data[5:]
+
+        if include_part_table_name and colType in (
+            TDS_IMAGETYPE,
+            TDS_TEXTTYPE,
+            TDS_NTEXTTYPE,
+        ):
+            dataLen = struct.unpack("<H", data[:2])[0]
+            data = data[2 + dataLen * 2 :]
+
+        return colType, typeData, data
+
+    def parseReturnValue(self, token):
+        # [MS-TDS] RETURNVALUE:
+        # TokenType, ParamOrdinal, ParamName, StatusFlags, UserType, Flags,
+        # TypeInfo, Value. UserType is 2 bytes before TDS 7.2 and 4 bytes
+        # from TDS 7.2 onwards, matching COLMETADATA.
+        data = token["Data"]
+        origDataLen = len(data)
+
+        paramOrdinal = struct.unpack("<H", data[:2])[0]
+        data = data[2:]
+        paramNameLen = data[0]
+        data = data[1:]
+        paramName = data[: paramNameLen * 2].decode("utf-16le")
+        data = data[paramNameLen * 2 :]
+        statusFlags = data[0]
+        data = data[1:]
+
+        userTypeFormat = "<L" if self._uses_72_plus_token_layout() else "<H"
+        userTypeSize = struct.calcsize(userTypeFormat)
+        userType = struct.unpack(userTypeFormat, data[:userTypeSize])[0]
+        data = data[userTypeSize:]
+        flags = struct.unpack("<H", data[:2])[0]
+        data = data[2:]
+
+        colType, typeData, data = self._parse_type_info(data)
+
+        # Reuse the ROW value parser for the single returned value, without
+        # disturbing any result set currently being parsed.
+        savedColMeta = self.colMeta
+        savedRows = self.rows
+        try:
+            self.colMeta = [
+                {
+                    "Name": paramName,
+                    "Type": colType,
+                    "TypeData": typeData,
+                    "Flags": flags,
+                }
+            ]
+            self.rows = []
+            valueToken = TDS_ROW()
+            valueToken["TokenType"] = TDS_ROW_TOKEN
+            valueToken["Data"] = data
+            valueLen = self.parseRow(valueToken)
+            value = self.rows[0][paramName]
+        finally:
+            self.colMeta = savedColMeta
+            self.rows = savedRows
+
+        data = data[valueLen:]
+        token["ParamOrdinal"] = paramOrdinal
+        token["ParamName"] = paramName
+        token["Status"] = statusFlags
+        token["StatusFlags"] = statusFlags
+        token["UserType"] = userType
+        token["Flags"] = flags
+        token["Type"] = colType
+        token["TypeData"] = typeData
+        token["Value"] = value
+        return origDataLen - len(data)
+
     def parseColMetaData(self, token):
         # TODO Add support for more data types!
         count = token["Count"]
@@ -2699,96 +2844,9 @@ class MSSQL:
             data = data[struct.calcsize(userTypeFormat) :]
             flags = struct.unpack("<H", data[: struct.calcsize("<H")])[0]
             data = data[struct.calcsize("<H") :]
-            colType = struct.unpack("<B", data[: struct.calcsize("<B")])[0]
-            data = data[struct.calcsize("<B") :]
-            if (
-                (colType == TDS_BITTYPE)
-                | (colType == TDS_INT1TYPE)
-                | (colType == TDS_INT2TYPE)
-                | (colType == TDS_INT8TYPE)
-                | (colType == TDS_DATETIMETYPE)
-                | (colType == TDS_DATETIM4TYPE)
-                | (colType == TDS_FLT4TYPE)
-                | (colType == TDS_FLT8TYPE)
-                | (colType == TDS_MONEYTYPE)
-                | (colType == TDS_MONEY4TYPE)
-                | (colType == TDS_DATENTYPE)
-                | (colType == TDS_INT4TYPE)
-            ):
-                typeData = ""
-            elif (
-                (colType == TDS_INTNTYPE)
-                | (colType == TDS_TIMENTYPE)
-                | (colType == TDS_DATETIME2NTYPE)
-                | (colType == TDS_DATETIMEOFFSETNTYPE)
-                | (colType == TDS_FLTNTYPE)
-                | (colType == TDS_MONEYNTYPE)
-                | (colType == TDS_GUIDTYPE)
-                | (colType == TDS_BITNTYPE)
-            ):
-                typeData = ord(data[0:1])
-                data = data[1:]
-
-            elif colType == TDS_DATETIMNTYPE:
-                # For DATETIMNTYPE, the only valid lengths are 0x04 and 0x08, which map to smalldatetime and
-                # datetime SQL data types respectively.
-                typeData = ord(data[0:1])
-                data = data[1:]
-
-            elif (
-                (colType == TDS_BIGVARBINTYPE)
-                | (colType == TDS_BIGBINARYTYPE)
-                | (colType == TDS_NCHARTYPE)
-                | (colType == TDS_NVARCHARTYPE)
-                | (colType == TDS_BIGVARCHRTYPE)
-                | (colType == TDS_BIGCHARTYPE)
-            ):
-                typeData = struct.unpack("<H", data[:2])[0]
-                data = data[2:]
-            elif (
-                (colType == TDS_DECIMALNTYPE)
-                | (colType == TDS_NUMERICNTYPE)
-                | (colType == TDS_DECIMALTYPE)
-            ):
-                typeData = data[:3]
-                data = data[3:]
-            elif (
-                (colType == TDS_IMAGETYPE)
-                | (colType == TDS_TEXTTYPE)
-                | (colType == TDS_XMLTYPE)
-                | (colType == TDS_SSVARIANTTYPE)
-                | (colType == TDS_NTEXTTYPE)
-            ):
-                typeData = struct.unpack("<L", data[:4])[0]
-                data = data[4:]
-            else:
-                raise Exception("Unsupported data type: 0x%x" % colType)
-
-            # Collation exceptions:
-            if (
-                (colType == TDS_NTEXTTYPE)
-                | (colType == TDS_BIGCHARTYPE)
-                | (colType == TDS_BIGVARCHRTYPE)
-                | (colType == TDS_NCHARTYPE)
-                | (colType == TDS_NVARCHARTYPE)
-                | (colType == TDS_TEXTTYPE)
-            ):
-                # Skip collation
-                data = data[5:]
-
-            # PartTableName exceptions:
-            if (
-                (colType == TDS_IMAGETYPE)
-                | (colType == TDS_TEXTTYPE)
-                | (colType == TDS_NTEXTTYPE)
-            ):
-                # This types have Table Elements, we just discard them for now.
-                # ToDo parse this correctly!
-                # Get the Length
-                dataLen = struct.unpack("<H", data[:2])[0]
-                data = data[2:]
-                # skip the text
-                data = data[dataLen * 2 :]
+            colType, typeData, data = self._parse_type_info(
+                data, include_part_table_name=True
+            )
 
             colNameLength = struct.unpack("<B", data[: struct.calcsize("<B")])[0]
             data = data[struct.calcsize("<B") :]
@@ -2816,6 +2874,10 @@ class MSSQL:
                         token["MsgText"].decode("utf-16le"),
                     )
                 )
+            elif tokenID == TDS_RETURNVALUE_TOKEN:
+                token = TDS_RETURNVALUE(tokens)
+                tokenLen = self.parseReturnValue(token)
+                token["Data"] = token["Data"][:tokenLen]
             elif tokenID == TDS_RETURNSTATUS_TOKEN:
                 token = TDS_RETURNSTATUS(tokens)
             elif tokenID == TDS_INFO_TOKEN:
