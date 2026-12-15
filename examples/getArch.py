@@ -65,8 +65,7 @@ class TARGETARCH:
                     if str(e).find('syntaxes_not_supported') >= 0:
                         print('%s is 32-bit' % machine)
                     else:
-                        logging.error(str(e))
-                        pass
+                        logging.error('%s: %s', machine, e)
                 else:
                     print('%s is 64-bit' % machine)
 

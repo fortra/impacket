@@ -141,6 +141,8 @@ class RPCMap():
 
             for tup in sorted(uuidtups):
                 self.handle_discovered_tup(tup)
+        except transport.DCERPCConnectionClosed:
+            raise
         except DCERPCException as e:
             # nca_s_unk_if for Windows SMB
             # reason_not_specified for Samba 4
@@ -229,6 +231,8 @@ class RPCMap():
 
             try:
                 self.__dce.bind(binuuid)
+            except transport.DCERPCConnectionClosed:
+                raise
             except rpcrt.DCERPCException as e:
                 # For Windows SMB
                 if str(e).find('abstract_syntax_not_supported') >= 0:

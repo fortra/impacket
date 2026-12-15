@@ -31,6 +31,11 @@ from impacket.dcerpc.v5.rpch import RPCProxyClient, RPCProxyClientException, RPC
 from impacket.smbconnection import SMBConnection
 
 
+class DCERPCConnectionClosed(DCERPCException):
+    def __init__(self):
+        super().__init__("Connection closed by remote host")
+
+
 class DCERPCStringBinding:
     parser = re.compile(r"(?:([a-fA-F0-9-]{8}(?:-[a-fA-F0-9-]{4}){3}-[a-fA-F0-9-]{12})@)?" +  # UUID (opt.)
                         r"([_a-zA-Z0-9]*):" +  # Protocol Sequence
@@ -396,11 +401,11 @@ class TCPTransport(DCERPCTransport):
                 if chunk != b'':
                     buffer += chunk
                 else:
-                    raise DCERPCException("Connection closed by remote host")
+                    raise DCERPCConnectionClosed()
         else:
             buffer = self.__socket.recv(8192)
             if buffer == b'':
-                raise DCERPCException("Connection closed by remote host")
+                raise DCERPCConnectionClosed()
         return buffer
 
     def get_socket(self):
@@ -618,5 +623,5 @@ class LOCALTransport(DCERPCTransport):
     def recv(self, forceRecv = 0, count = 0 ):
         data = os.read(self.__handle, 65535)
         if data == b'':
-            raise DCERPCException("Connection closed by remote host")
+            raise DCERPCConnectionClosed()
         return data
