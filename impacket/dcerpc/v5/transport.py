@@ -31,6 +31,11 @@ from impacket.dcerpc.v5.rpch import RPCProxyClient, RPCProxyClientException, RPC
 from impacket.smbconnection import SMBConnection
 
 
+class DCERPCConnectionClosed(DCERPCException):
+    def __init__(self):
+        super().__init__("Connection closed by remote host")
+
+
 class DCERPCStringBinding:
     parser = re.compile(r"(?:([a-fA-F0-9-]{8}(?:-[a-fA-F0-9-]{4}){3}-[a-fA-F0-9-]{12})@)?" +  # UUID (opt.)
                         r"([_a-zA-Z0-9]*):" +  # Protocol Sequence
@@ -316,6 +321,9 @@ class UDPTransport(DCERPCTransport):
         return 1
 
     def disconnect(self):
+        if not self.__socket:
+            # connect() was never called, or did not succeed
+            return 0
         try:
             self.__socket.close()
         except socket.error:
@@ -339,14 +347,20 @@ class UDPTransport(DCERPCTransport):
 class TCPTransport(DCERPCTransport):
     """Implementation of ncacn_ip_tcp protocol sequence"""
 
+    # Class-level default, HTTPTransport does not call __init__ below
+    __socket = 0
+
     def __init__(self, remoteName, dstport = 135):
         DCERPCTransport.__init__(self, remoteName, dstport)
         self.__socket = 0
         self.set_connect_timeout(30)
 
     def connect(self):
-        af, socktype, proto, canonname, sa = socket.getaddrinfo(self.getRemoteHost(), self.get_dport(), 0, socket.SOCK_STREAM)[0]
-        self.__socket = socket.socket(af, socktype, proto)
+        try:
+            af, socktype, proto, canonname, sa = socket.getaddrinfo(self.getRemoteHost(), self.get_dport(), 0, socket.SOCK_STREAM)[0]
+            self.__socket = socket.socket(af, socktype, proto)
+        except socket.error as msg:
+            raise DCERPCException("Could not connect: %s" % msg)
         try:
             self.__socket.settimeout(self.get_connect_timeout())
             self.__socket.connect(sa)
@@ -356,6 +370,9 @@ class TCPTransport(DCERPCTransport):
         return 1
 
     def disconnect(self):
+        if not self.__socket:
+            # connect() was never called, or did not succeed
+            return 0
         try:
             self.__socket.close()
         except socket.error:
@@ -384,9 +401,11 @@ class TCPTransport(DCERPCTransport):
                 if chunk != b'':
                     buffer += chunk
                 else:
-                    raise DCERPCException("Connection closed by remote host")
+                    raise DCERPCConnectionClosed()
         else:
             buffer = self.__socket.recv(8192)
+            if buffer == b'':
+                raise DCERPCConnectionClosed()
         return buffer
 
     def get_socket(self):
@@ -452,7 +471,7 @@ class HTTPTransport(TCPTransport, RPCProxyClient):
             data = self.get_socket().recv(8192)
 
             if data != b'ncacn_http/1.0':
-                raise DCERPCException("%s:%s service is not ncacn_http" % (self.__remoteName, self.__dstport))
+                raise DCERPCException("%s:%s service is not ncacn_http" % (self.getRemoteName(), self.get_dport()))
         else:
             RPCProxyClient.connect(self)
 
@@ -478,7 +497,7 @@ class SMBTransport(DCERPCTransport):
                  aesKey='', TGT=None, TGS=None, remote_host='', smb_connection=0, doKerberos=False, kdcHost=None):
         DCERPCTransport.__init__(self, remoteName, dstport)
         self.__socket = None
-        self.__tid = 0
+        self.__tid = None
         self.__filename = filename
         self.__handle = 0
         self.__pending_recv = 0
@@ -525,13 +544,21 @@ class SMBTransport(DCERPCTransport):
         return 1
 
     def disconnect(self):
-        self.__smb_connection.disconnectTree(self.__tid)
-        # If we created the SMB connection, we close it, otherwise
-        # that's up for the caller
-        if self.__existing_smb is False:
-            self.__smb_connection.logoff()
-            self.__smb_connection.close()
-            self.__smb_connection = 0
+        connection = self.__smb_connection
+        if not connection:
+            return
+
+        try:
+            if self.__tid is not None:
+                connection.disconnectTree(self.__tid)
+        finally:
+            self.__tid = None
+            self.__handle = 0
+            self.__socket = None
+            self.__pending_recv = 0
+            if not self.__existing_smb:
+                self.__smb_connection = 0
+                connection.close()
 
     def send(self,data, forceWriteAndx = 0, forceRecv = 0):
         if self._max_send_frag:
@@ -600,4 +627,6 @@ class LOCALTransport(DCERPCTransport):
 
     def recv(self, forceRecv = 0, count = 0 ):
         data = os.read(self.__handle, 65535)
+        if data == b'':
+            raise DCERPCConnectionClosed()
         return data
