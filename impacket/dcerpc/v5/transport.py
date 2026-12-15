@@ -497,7 +497,7 @@ class SMBTransport(DCERPCTransport):
                  aesKey='', TGT=None, TGS=None, remote_host='', smb_connection=0, doKerberos=False, kdcHost=None):
         DCERPCTransport.__init__(self, remoteName, dstport)
         self.__socket = None
-        self.__tid = 0
+        self.__tid = None
         self.__filename = filename
         self.__handle = 0
         self.__pending_recv = 0
@@ -544,16 +544,21 @@ class SMBTransport(DCERPCTransport):
         return 1
 
     def disconnect(self):
-        if not self.__smb_connection:
-            # connect() was never called, or the connection is already closed
+        connection = self.__smb_connection
+        if not connection:
             return
-        self.__smb_connection.disconnectTree(self.__tid)
-        # If we created the SMB connection, we close it, otherwise
-        # that's up for the caller
-        if self.__existing_smb is False:
-            self.__smb_connection.logoff()
-            self.__smb_connection.close()
-            self.__smb_connection = 0
+
+        try:
+            if self.__tid is not None:
+                connection.disconnectTree(self.__tid)
+        finally:
+            self.__tid = None
+            self.__handle = 0
+            self.__socket = None
+            self.__pending_recv = 0
+            if not self.__existing_smb:
+                self.__smb_connection = 0
+                connection.close()
 
     def send(self,data, forceWriteAndx = 0, forceRecv = 0):
         if self._max_send_frag:
