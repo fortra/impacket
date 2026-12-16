@@ -27,7 +27,6 @@ from functools import partial
 import collections
 import collections.abc
 import logging
-import six
 from collections import OrderedDict
 
 from impacket.dcerpc.v5.ndr import NDRSTRUCT, NDRUniConformantArray, NDRPOINTER, NDRUniConformantVaryingArray, NDRUNION, \
@@ -825,7 +824,7 @@ class INSTANCE_TYPE(Structure):
     def __processNdTable(self, properties):
         octetCount = (len(properties) - 1) // 4 + 1  # see [MS-WMIO]: 2.2.26 NdTable
         packedNdTable = self['NdTable_ValueTable'][:octetCount]
-        unpackedNdTable = [(byte >> shift) & 0b11 for byte in six.iterbytes(packedNdTable) for shift in (0, 2, 4, 6)]
+        unpackedNdTable = [(byte >> shift) & 0b11 for byte in iter(packedNdTable) for shift in (0, 2, 4, 6)]
         for key in properties:
             ndEntry = unpackedNdTable[properties[key]['order']]
             properties[key]['null_default'] = bool(ndEntry & 0b01)
