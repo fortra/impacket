@@ -108,7 +108,7 @@ class HTTPRelayServer(Thread):
             return
 
         def send_error(self, code, message=None):
-            if message.find('RPC_OUT') >=0 or message.find('RPC_IN'):
+            if message and ('RPC_OUT' in message or 'RPC_IN' in message):
                 return self.do_GET()
             return http.server.SimpleHTTPRequestHandler.send_error(self,code,message)
 
