@@ -31,6 +31,11 @@ class WMIMethodTests(test_wmi_next.WMIRemoteTests):
                 with self.assertRaisesRegex(TypeError, r'Create\(\) takes 3 argument\(s\)'):
                     process.Create(*arguments)
 
+    def test_no_input_method_rejects_arguments(self):
+        process, _ = self.services.GetObject('Win32_Process')
+        with self.assertRaisesRegex(TypeError, r'GetOwner\(\) takes 0 argument\(s\)'):
+            process.GetOwner('unexpected')
+
     def test_remote_method_error_is_propagated(self):
         process, _ = self.services.GetObject('Win32_Process')
         # GetOwner requires a process instance. Calling it on the class makes

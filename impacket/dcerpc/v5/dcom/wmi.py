@@ -2850,12 +2850,13 @@ class IWbemClassObject(IRemUnknown):
         def innerMethod(staticArgs, *args):
             classOrInstance = staticArgs[0] 
             methodDefinition = staticArgs[1] 
-            if methodDefinition['InParams'] is not None:
-                if len(args) != len(methodDefinition['InParams']):
-                    # Previously this only logged and returned None, silently
-                    # producing a bogus "successful" call with no result.
-                    raise TypeError("%s() takes %d argument(s) but %d were given" % (
-                        methodDefinition['name'], len(methodDefinition['InParams']), len(args)))
+            inputParams = methodDefinition['InParams']
+            expectedArgs = len(inputParams) if inputParams is not None else 0
+            if len(args) != expectedArgs:
+                raise TypeError("%s() takes %d argument(s) but %d were given" % (
+                    methodDefinition['name'], expectedArgs, len(args)))
+
+            if inputParams is not None:
                 # In Params
                 encodingUnit = ENCODING_UNIT()
 
@@ -2878,7 +2879,7 @@ class IWbemClassObject(IRemUnknown):
 
                 ndTable = 0
                 for i in range(len(args)):
-                    paramDefinition = list(methodDefinition['InParams'].values())[i]
+                    paramDefinition = list(inputParams.values())[i]
                     inArg = args[i]
 
                     pType = paramDefinition['type'] & (~(CIM_ARRAY_FLAG|Inherited)) 
