@@ -2753,6 +2753,27 @@ def _getDomainFQDNFromSecurityHive(securityHiveFile):
         return None
 
 
+PEKLIST_HEADER_LEN = 8
+PEKLIST_KEYMATERIAL_LEN = 16
+
+
+def _isValidPekListBlob(blob):
+    """True if blob can be the start of a PEKLIST_ENC record.
+
+    Layout: 8-byte header (first 4 bytes = 0x02 or 0x03), 16-byte key material,
+    then ciphertext. A short blob is typically an ESE long-value key.
+    """
+    if blob is None or len(blob) < PEKLIST_HEADER_LEN + PEKLIST_KEYMATERIAL_LEN + 1:
+        return False
+    if blob[:4] not in (b'\x02\x00\x00\x00', b'\x03\x00\x00\x00'):
+        return False
+    if blob[:4] == b'\x03\x00\x00\x00':
+        # AES-CBC ciphertext must be a whole number of 16-byte blocks
+        if (len(blob) - PEKLIST_HEADER_LEN - PEKLIST_KEYMATERIAL_LEN) % 16 != 0:
+            return False
+    return True
+
+
 class NTDSHashes:
     class MissingPekIndex(Exception):
         pass
@@ -3029,6 +3050,7 @@ class NTDSHashes:
     def __getPek(self):
         LOG.info('Searching for pekList, be patient')
         peklist = None
+        sawPekList = False
         while True:
             try:
                 record = self.__ESEDB.getNextRow(self.__cursor, filter_tables=self.__filter_tables_usersecret)
@@ -3039,12 +3061,24 @@ class NTDSHashes:
             if record is None:
                 break
             elif record[self.NAME_TO_INTERNAL['pekList']] is not None:
-                peklist =  unhexlify(record[self.NAME_TO_INTERNAL['pekList']])
-                break
+                candidate = unhexlify(record[self.NAME_TO_INTERNAL['pekList']])
+                if _isValidPekListBlob(candidate):
+                    peklist = candidate
+                    break
+                sawPekList = True
+                LOG.debug('Skipping pekList candidate (%d bytes, header %s)',
+                          len(candidate), hexlify(candidate[:8]))
             elif self.__isLocalDomainAccount(record):
                 # Okey.. we found some users, but we're not yet ready to process them.
                 # Let's just store them in a temp list
                 self.__tmpUsers.append(record)
+
+        if peklist is None and sawPekList:
+            raise Exception(
+                'The pekList attribute is not a valid PEK list. The value found is too small '
+                'and looks like an ESE long-value key (TAGGED_DATA_TYPE_STORED, 0x04). '
+                'Impacket\'s ESE reader does not support long values '
+                '(see impacket/ese.py TODO), so this database cannot be decrypted by this tool.')
 
         if peklist is not None:
             encryptedPekList = self.PEKLIST_ENC(peklist)
