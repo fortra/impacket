@@ -110,6 +110,12 @@ class TestDot11WPAData(unittest.TestCase):
         self.assertEqual(self.wpa_data.get_MIC(), mic)
         self.assertEqual(self.wpa_data.get_icv(), 0x8edb7b9e)
         
+    def test_09_mic_short_is_padded(self):
+        'Test WPAData MIC shorter than 8 bytes is padded with 0x00'
+        self.wpa_data.set_MIC(b'\x01\x02\x03')
+        self.assertEqual(self.wpa_data.get_MIC(), b'\x01\x02\x03\x00\x00\x00\x00\x00')
+        self.assertEqual(self.wpa_data.get_icv(), 0x8edb7b9e)
+
     def test_10_get_icv(self):
         'Test WPAData ICV field'
         

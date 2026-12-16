@@ -1306,7 +1306,7 @@ class Dot11WPAData(ProtocolPacket):
     def set_MIC(self, value):
         'Set the \'WPA2Data MIC\' field'
         #Padding to 8 bytes with 0x00's 
-        value.ljust(8,b'\x00')
+        value = value.ljust(8, b'\x00')
         #Stripping to 8 bytes
         value=value[:8]
         icv=self.tail.get_buffer_as_string()[-4:] 
@@ -1448,7 +1448,7 @@ class Dot11WPA2Data(ProtocolPacket):
     def set_MIC(self, value):
         'Set the \'WPA2Data MIC\' field'
         #Padding to 8 bytes with 0x00's 
-        value.ljust(8,b'\x00')
+        value = value.ljust(8, b'\x00')
         #Stripping to 8 bytes
         value=value[:8]
         self.tail.set_bytes_from_string(value)
