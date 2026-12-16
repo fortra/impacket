@@ -126,12 +126,53 @@ def sendReceive(data, host, kdcHost, port=88, timeout=None):
 
     return r
 
-def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcHost=None, requestPAC=True, serverName=None, kerberoast_no_preauth=False, timeout=None, certificate=None):
+
+def _getKerberosASReplyKey(asRep, requestEtypes, password, authenticationKeys,
+                         encryptionTypesData, encryptionTypesParameters):
+    """Apply AS-REP key hints and select a usable reply key in explicit mode."""
+    replyEnctype = int(asRep['enc-part']['etype'])
+    if replyEnctype not in requestEtypes:
+        raise ValueError('KDC returned an AS reply enctype outside the requested set')
+    defaultSalt = asRep['crealm'].asOctets() + b''.join(component.asOctets() for component in asRep['cname']['name-string'])
+    encryptionTypesData.setdefault(replyEnctype, defaultSalt)
+    # AS-REP may supply the salt/parameters for a different reply key (RFC 4120, section 5.2.7.5).
+    for method in asRep['padata']:
+        if method['padata-type'] == constants.PreAuthenticationDataTypes.PA_ETYPE_INFO2.value:
+            replyInfo = decoder.decode(method['padata-value'], asn1Spec=ETYPE_INFO2())[0]
+            for entry in replyInfo:
+                if int(entry['etype']) == replyEnctype:
+                    encryptionTypesData[replyEnctype] = (entry['salt'].asOctets() if entry['salt'].hasValue() else
+                                                        defaultSalt)
+                    encryptionTypesParameters[replyEnctype] = (entry['s2kparams'].asOctets() if entry['s2kparams'].hasValue() else None)
+    cipher = _enctype_table[replyEnctype]
+    if replyEnctype in authenticationKeys:
+        key = Key(replyEnctype, authenticationKeys[replyEnctype])
+    elif (password or not authenticationKeys) and replyEnctype in encryptionTypesData:
+        key = cipher.string_to_key(password, encryptionTypesData[replyEnctype],
+                                   encryptionTypesParameters.get(replyEnctype))
+    else:
+        raise ValueError('The supplied credentials cannot decrypt the AS reply')
+    return cipher, key
+
+
+def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcHost=None, requestPAC=True, serverName=None, kerberoast_no_preauth=False, timeout=None, certificate=None, etypes=None):
+
+    """Request a TGT, optionally restricting the session key to etypes.
+
+    AS-REQ etypes also constrain the AS reply key. Raw hashes/AES keys must
+    match a requested reply enctype; a password can derive other key types.
+    None preserves the existing negotiation and fallback behavior.
+    """
+    requestEtypes = getKerberosTGSRequestEnctypes(etypes) if etypes is not None else None
 
     if certificate is not None:
         # PKINIT : the reply key comes from the certificate exchange, there is no long term key involved
         from impacket.krb5.pkinit import getKerberosTGTPKINIT
-        return getKerberosTGTPKINIT(clientName, domain, certificate, kdcHost=kdcHost, requestPAC=requestPAC, serverName=serverName, timeout=timeout)
+        result = getKerberosTGTPKINIT(clientName, domain, certificate, kdcHost=kdcHost, requestPAC=requestPAC,
+                                      serverName=serverName, timeout=timeout, supportedCiphers=requestEtypes)
+        if requestEtypes is not None and result[3].enctype not in requestEtypes:
+            raise ValueError('KDC returned a session key enctype outside the requested set')
+        return result
 
     # Convert to binary form, just in case we're receiving strings
     if isinstance(lmhash, str):
@@ -219,6 +260,22 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
         # We have hashes to try, only way is to request RC4 only
         supportedCiphers = (int(constants.EncryptionTypes.rc4_hmac.value),)
 
+    if requestEtypes is not None:
+        if any(etype not in _enctype_table for etype in requestEtypes):
+            raise ValueError('Unsupported AS request enctype')
+        # AS-REQ etypes also constrain the AS reply key (RFC 4120, section 3.1.3).
+        authenticationKeys = {}
+        if nthash:
+            authenticationKeys[constants.EncryptionTypes.rc4_hmac.value] = nthash
+        if aesKey:
+            aesEnctype = (constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value if len(aesKey) == 32 else
+                          constants.EncryptionTypes.aes128_cts_hmac_sha1_96.value)
+            authenticationKeys[aesEnctype] = aesKey
+        if authenticationKeys and not password and not any(etype in requestEtypes for etype in authenticationKeys):
+            raise ValueError('The supplied key cannot decrypt an AS reply with the requested enctypes; '
+                             'provide a password or a matching authentication key')
+        supportedCiphers = requestEtypes
+
     seq_set_iter(reqBody, 'etype', supportedCiphers)
 
     message = encoder.encode(asReq)
@@ -226,7 +283,7 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
     try:
         r = sendReceive(message, domain, kdcHost, timeout=timeout)
     except KerberosError as e:
-        if e.getErrorCode() == constants.ErrorCodes.KDC_ERR_ETYPE_NOSUPP.value:
+        if requestEtypes is None and e.getErrorCode() == constants.ErrorCodes.KDC_ERR_ETYPE_NOSUPP.value:
             if supportedCiphers[0] in (constants.EncryptionTypes.aes128_cts_hmac_sha1_96.value, constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value) and aesKey == b'':
                 supportedCiphers = (int(constants.EncryptionTypes.rc4_hmac.value),)
                 seq_set_iter(reqBody, 'etype', supportedCiphers)
@@ -249,11 +306,13 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
         preAuth = False
 
     encryptionTypesData = dict()
+    encryptionTypesParameters = dict()
     salt = ''
     if preAuth is False:
         # In theory, we should have the right credentials for the etype specified before.
         methods = asRep['padata']
-        encryptionTypesData[supportedCiphers[0]] = salt # handle RC4 fallback, we don't need any salt
+        if requestEtypes is None:
+            encryptionTypesData[supportedCiphers[0]] = salt # handle RC4 fallback, we don't need any salt
         tgt = r
     else:
         methods = decoder.decode(asRep['e-data'], asn1Spec=METHOD_DATA())[0]
@@ -270,6 +329,11 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
                 except PyAsn1Error:
                     salt = ''
 
+                if requestEtypes is not None:
+                    if not etype2['salt'].hasValue():
+                        salt = domain + ''.join(clientName.components)
+                    if etype2['s2kparams'].hasValue():
+                        encryptionTypesParameters[int(etype2['etype'])] = etype2['s2kparams'].asOctets()
                 encryptionTypesData[etype2['etype']] = salt.encode('utf-8')
         elif method['padata-type'] == constants.PreAuthenticationDataTypes.PA_ETYPE_INFO.value:
             etypes = decoder.decode(method['padata-value'], asn1Spec = ETYPE_INFO())[0]
@@ -285,11 +349,34 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
                 encryptionTypesData[etype['etype']] = salt.encode('utf-8')
 
     enctype = supportedCiphers[0]
+    if requestEtypes is not None:
+        if preAuth:
+            candidates = [etype for etype in requestEtypes if etype in encryptionTypesData]
+            if not password and (nthash or aesKey):
+                # Raw keys do not need salt hints from the KDC.
+                candidates = [etype for etype in requestEtypes if etype in authenticationKeys]
+            if not candidates:
+                raise ValueError('KDC offered no requested AS reply enctype usable with the supplied credentials')
+            enctype = candidates[0]
+        else:
+            enctype = int(asRep['enc-part']['etype'])
+            if enctype not in requestEtypes:
+                raise ValueError('KDC returned an AS reply enctype outside the requested set')
+            # RFC 4120 section 4: use the principal's default salt if none is provided.
+            encryptionTypesData.setdefault(enctype, asRep['crealm'].asOctets() +
+                                          b''.join(component.asOctets() for component in asRep['cname']['name-string']))
 
     cipher = _enctype_table[enctype]
 
     # Pass the hash/aes key :P
-    if isinstance(nthash, bytes) and nthash != b'':
+    if requestEtypes is not None:
+        if enctype in authenticationKeys:
+            key = Key(enctype, authenticationKeys[enctype])
+        elif authenticationKeys and not password:
+            raise ValueError('The supplied authentication key cannot decrypt the AS reply')
+        else:
+            key = cipher.string_to_key(password, encryptionTypesData[enctype], encryptionTypesParameters.get(enctype))
+    elif isinstance(nthash, bytes) and nthash != b'':
         key = Key(cipher.enctype, nthash)
     elif aesKey != b'':
         key = Key(cipher.enctype, aesKey)
@@ -359,12 +446,12 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
         reqBody['rtime'] =  KerberosTime.to_asn1(now)
         reqBody['nonce'] = rand.getrandbits(31)
 
-        seq_set_iter(reqBody, 'etype', ( (int(cipher.enctype),)))
+        seq_set_iter(reqBody, 'etype', requestEtypes if requestEtypes is not None else (int(cipher.enctype),))
 
         try:
             tgt = sendReceive(encoder.encode(asReq), domain, kdcHost, timeout=timeout)
         except Exception as e:
-            if str(e).find('KDC_ERR_ETYPE_NOSUPP') >= 0:
+            if requestEtypes is None and str(e).find('KDC_ERR_ETYPE_NOSUPP') >= 0:
                 if lmhash == b'' and nthash == b'' and (aesKey == b'' or aesKey is None):
                     from impacket.ntlm import compute_lmhash, compute_nthash
                     lmhash = compute_lmhash(password)
@@ -376,6 +463,9 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
         asRep = decoder.decode(tgt, asn1Spec = AS_REP())[0]
 
     # So, we have the TGT, now extract the new session key and finish
+    if requestEtypes is not None:
+        cipher, key = _getKerberosASReplyKey(asRep, requestEtypes, password, authenticationKeys,
+                                           encryptionTypesData, encryptionTypesParameters)
     cipherText = asRep['enc-part']['cipher']
 
     if preAuth is False:
@@ -392,13 +482,16 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
         # probably bad password if preauth is disabled
         if preAuth is False:
             error_msg = "failed to decrypt session key: %s" % str(e)
-            if kerberoast_no_preauth:
+            if kerberoast_no_preauth and requestEtypes is None:
                 LOG.debug(SessionKeyDecryptionError(error_msg, asRep, cipher, key, cipherText))
                 return tgt, None, key, None
             else:
                 raise SessionKeyDecryptionError(error_msg, asRep, cipher, key, cipherText)
         raise
     encASRepPart = decoder.decode(plainText, asn1Spec = EncASRepPart())[0]
+
+    if requestEtypes is not None and int(encASRepPart['key']['keytype']) not in requestEtypes:
+        raise ValueError('KDC returned a session key enctype outside the requested set')
 
     # Get the session key and the ticket
     cipher = _enctype_table[encASRepPart['key']['keytype']]
@@ -410,6 +503,11 @@ def getKerberosTGT(clientName, password, domain, lmhash, nthash, aesKey='', kdcH
 
 def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew = False, etypes = None, timeout=None):
 
+    """Request a service ticket, optionally restricting its session key.
+
+    Explicit etypes are advertised throughout referral chasing, but only the
+    final ticket's session key is constrained. The TGT/reply key is independent.
+    """
     requestEtypes = getKerberosTGSRequestEnctypes(etypes)
 
     # Decode the TGT
@@ -519,12 +617,15 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
     spn.from_asn1(res['ticket'], 'realm', 'sname')
 
     if spn.components[0] == serverName.components[0]:
+        if etypes is not None and newSessionKey.enctype not in requestEtypes:
+            raise ValueError('KDC returned a session key enctype outside the requested set')
         # Yes.. bye bye
         return r, cipher, sessionKey, newSessionKey
     else:
         # Let's extract the Ticket, change the domain and keep asking
         domain = spn.components[1]
-        return getKerberosTGS(serverName, domain, kdcHost, r, cipher, newSessionKey, etypes=requestEtypes, timeout=timeout)
+        # Preserve auto negotiation (None) across referrals; the normalized default list would enable the explicit-key guard.
+        return getKerberosTGS(serverName, domain, kdcHost, r, cipher, newSessionKey, etypes=requestEtypes if etypes is not None else None, timeout=timeout)
 
 ################################################################################
 # DCE RPC Helpers
