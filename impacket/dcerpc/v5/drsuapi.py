@@ -27,7 +27,6 @@
 from builtins import bytes
 import hashlib
 from struct import pack
-import six
 from six import PY2
 
 from impacket import LOG
@@ -613,7 +612,7 @@ class WCHAR_ARRAY(NDRUniConformantArray):
     def __getitem__(self, key):
         if key == 'Data':
             try:
-                return ''.join([six.unichr(i) for i in self.fields[key]])
+                return ''.join([chr(i) for i in self.fields[key]])
             except ValueError as e:
                 LOG.debug("ValueError Exception", exc_info=True)
                 LOG.error(str(e))
