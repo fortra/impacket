@@ -355,11 +355,16 @@ def parse_listening_ports(value):
         if len(items) > 2:
             raise ValueError
         if len(items) == 1:
-            ports.add(int(items[0])) # Can raise ValueError if casted value not an Int, will be caught by calling method
+            port = int(items[0]) # Can raise ValueError if casted value not an Int, will be caught by calling method
+            if not 0 <= port <= 65535:
+                raise ValueError("Port %d is outside the valid range 0-65535" % port)
+            ports.add(port)
             continue
         item1, item2 = map(int, items) # Can raise ValueError if casted values not an Int, will be caught by calling method
         if item2 < item1:
             raise ValueError("Upper bound in port range smaller than lower bound")
+        if item1 < 0 or item2 > 65535:
+            raise ValueError("Port range %d-%d is outside the valid range 0-65535" % (item1, item2))
         ports.update(range(item1, item2 + 1))
 
     return ports
