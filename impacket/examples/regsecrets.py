@@ -15,7 +15,7 @@ from impacket import LOG
 from impacket.dcerpc.v5 import transport, rrp, scmr, wkst
 from impacket.dcerpc.v5.rpcrt import DCERPCException
 from impacket.crypto import transformKey
-from impacket.system_errors import ERROR_NO_MORE_ITEMS, ERROR_SERVICE_NOT_ACTIVE
+from impacket.system_errors import ERROR_DEPENDENT_SERVICES_RUNNING, ERROR_NO_MORE_ITEMS, ERROR_SERVICE_NOT_ACTIVE
 from impacket.structure import hexdump
 from impacket.krb5 import constants
 from impacket.krb5.crypto import string_to_key
@@ -191,7 +191,10 @@ class RemoteOperations:
                 scmr.hRControlService(self.__scmr, self.__serviceHandle, scmr.SERVICE_CONTROL_STOP)
             except DCERPCException as e:
                 # Not running (e.g. starting it failed in enableRegistry()): nothing to stop, go on with the restore
-                if e.get_error_code() != ERROR_SERVICE_NOT_ACTIVE:
+                # Running dependents (e.g. Dfs on a DC, after an idle stop): it cannot be stopped, go on with the restore
+                if e.get_error_code() == ERROR_DEPENDENT_SERVICES_RUNNING:
+                    LOG.info('Service %s cannot be stopped, other running services depend on it' % self.__serviceName)
+                elif e.get_error_code() != ERROR_SERVICE_NOT_ACTIVE:
                     raise
             self.__shouldStop = False
         if self.__disabled is True:
