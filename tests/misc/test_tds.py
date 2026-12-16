@@ -501,6 +501,57 @@ class TDSTests(unittest.TestCase):
         self.assertIsInstance(value, str)
 
 
+    def test_parse_reply_returnvalue_token_from_issue_879(self):
+        client = tds.MSSQL("server")
+        # RETURNVALUE (ordinal 13, INTN value 12) followed by DONEPROC.
+        data = bytes.fromhex(
+            "ac0d000001000000002604040c000000"
+            "fe0000e00000000000"
+        )
+
+        replies = client.parseReply(data)
+
+        self.assertIn(tds.TDS_RETURNVALUE_TOKEN, replies)
+        self.assertIn(tds.TDS_DONEPROC_TOKEN, replies)
+        token = replies[tds.TDS_RETURNVALUE_TOKEN][0]
+        self.assertEqual(token["ParamOrdinal"], 13)
+        self.assertEqual(token["ParamName"], "")
+        self.assertEqual(token["StatusFlags"], 1)
+        self.assertEqual(token["UserType"], 0)
+        self.assertEqual(token["Flags"], 0)
+        self.assertEqual(token["Type"], tds.TDS_INTNTYPE)
+        self.assertEqual(token["Value"], 12)
+
+    def test_parse_reply_returnvalue_named_nvarchar_72_layout(self):
+        client = tds.MSSQL("server")
+        client.login_tds_version = tds.TDS_LOGIN7_VERSION_72
+        name = "@out".encode("utf-16le")
+        value = "hello".encode("utf-16le")
+        data = (
+            struct.pack("<BH", tds.TDS_RETURNVALUE_TOKEN, 1)
+            + struct.pack("<B", len(name) // 2)
+            + name
+            + struct.pack("<B", 1)  # StatusFlags
+            + struct.pack("<L", 0)  # UserType is 4 bytes from TDS 7.2
+            + struct.pack("<H", 0)  # Flags
+            + struct.pack("<BH", tds.TDS_NVARCHARTYPE, 100)
+            + b"\x09\x04\xd0\x00\x34"  # collation
+            + struct.pack("<H", len(value))
+            + value
+        )
+        client.colMeta = [{"Name": "existing"}]
+        client.rows = [{"existing": 1}]
+
+        replies = client.parseReply(data)
+
+        token = replies[tds.TDS_RETURNVALUE_TOKEN][0]
+        self.assertEqual(token["ParamName"], "@out")
+        self.assertEqual(token["Value"], "hello")
+        # Parsing a return value must not disturb the current result set.
+        self.assertEqual(client.colMeta, [{"Name": "existing"}])
+        self.assertEqual(client.rows, [{"existing": 1}])
+
+
 class MSSQLSocksRelayTests(unittest.TestCase):
     @staticmethod
     def _build_tds_packet(packet_type, data, status=tds.TDS_STATUS_EOM):
