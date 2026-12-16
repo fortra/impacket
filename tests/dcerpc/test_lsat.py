@@ -20,7 +20,6 @@
 #
 import pytest
 import unittest
-from six import assertRaisesRegex
 from tests.dcerpc import DCERPCTests
 
 from impacket.dcerpc.v5 import lsat, lsad
@@ -79,7 +78,7 @@ class LSATTests(DCERPCTests):
         # RPC_C_AUTHN_LEVEL_PKT_INTEGRITY authentication level (as specified in
         # [MS-RPCE] section 2.2.1.1.8) are used in this RPC message.
         # Otherwise, the RPC server MUST return STATUS_ACCESS_DENIED.
-        with assertRaisesRegex(self, DCERPCException, 'rpc_s_access_denied'):
+        with self.assertRaisesRegex(DCERPCException, 'rpc_s_access_denied'):
             dce.request(request)
 
     def test_hLsarLookupNames4(self):
@@ -91,7 +90,7 @@ class LSATTests(DCERPCTests):
         # RPC_C_AUTHN_LEVEL_PKT_INTEGRITY authentication level (as specified in
         # [MS-RPCE] section 2.2.1.1.8) are used in this RPC message.
         # Otherwise, the RPC server MUST return STATUS_ACCESS_DENIED.
-        with assertRaisesRegex(self, DCERPCException, 'rpc_s_access_denied'):
+        with self.assertRaisesRegex(DCERPCException, 'rpc_s_access_denied'):
             lsat.hLsarLookupNames4(dce, ('Administrator', 'Guest'))
 
     def test_LsarLookupNames3(self):
@@ -207,7 +206,7 @@ class LSATTests(DCERPCTests):
         # RPC_C_AUTHN_LEVEL_PKT_INTEGRITY authentication level (as specified in
         # [MS-RPCE] section 2.2.1.1.8) are used in this RPC message.
         # Otherwise, the RPC server MUST return STATUS_ACCESS_DENIED.
-        with assertRaisesRegex(self, DCERPCException, 'rpc_s_access_denied'):
+        with self.assertRaisesRegex(DCERPCException, 'rpc_s_access_denied'):
             dce.request(request)
 
     def test_LsarLookupSids2(self):
@@ -281,7 +280,7 @@ class LSATTests(DCERPCTests):
         request['TranslatedNames']['Names'] = NULL
         request['LookupLevel'] = lsat.LSAP_LOOKUP_LEVEL.LsapLookupWksta
 
-        with assertRaisesRegex(self, DCERPCException, 'STATUS_SOME_NOT_MAPPED'):
+        with self.assertRaisesRegex(DCERPCException, 'STATUS_SOME_NOT_MAPPED'):
             dce.request(request)
 
     def test_hLsarLookupSids(self):
@@ -296,7 +295,7 @@ class LSATTests(DCERPCTests):
         for i in range(1000):
             sids.append(domainSid + '-%d' % (500+i))
 
-        with assertRaisesRegex(self, DCERPCException, 'STATUS_SOME_NOT_MAPPED'):
+        with self.assertRaisesRegex(DCERPCException, 'STATUS_SOME_NOT_MAPPED'):
             lsat.hLsarLookupSids(dce, policyHandle, sids)
 
 

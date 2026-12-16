@@ -23,7 +23,7 @@ import base64
 import random
 import string
 from threading import Thread
-from six import PY2, b
+from six import b
 import tempfile
 from OpenSSL import crypto
 
@@ -176,16 +176,10 @@ class WinRMSRelayServer(Thread):
 
         def strip_blob(self, proxy):
             token = messageType = None
-            if PY2:
-                if proxy:
-                    proxyAuthHeader = self.headers.getheader('Proxy-Authorization')
-                else:
-                    autorizationHeader = self.headers.getheader('Authorization')
+            if proxy:
+                proxyAuthHeader = self.headers.get('Proxy-Authorization')
             else:
-                if proxy:
-                    proxyAuthHeader = self.headers.get('Proxy-Authorization')
-                else:
-                    autorizationHeader = self.headers.get('Authorization')
+                autorizationHeader = self.headers.get('Authorization')
 
             if (proxy and proxyAuthHeader is None) or (not proxy and autorizationHeader is None):
                 self.do_AUTHHEAD(message=b'NTLM' if proxy else b'Negotiate', proxy=proxy)

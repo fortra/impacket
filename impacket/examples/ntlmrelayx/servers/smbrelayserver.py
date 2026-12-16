@@ -19,10 +19,7 @@
 #   Dirk-jan Mollema / Fox-IT (https://www.fox-it.com)
 #
 from threading import Thread
-try:
-    import ConfigParser
-except ImportError:
-    import configparser as ConfigParser
+import configparser
 import struct
 import logging
 import time
@@ -72,7 +69,7 @@ class SMBRelayServer(Thread):
 
 
         # Here we write a mini config for the server
-        smbConfig = ConfigParser.ConfigParser()
+        smbConfig = configparser.ConfigParser()
         smbConfig.add_section('global')
         smbConfig.set('global','server_name','server_name')
         smbConfig.set('global','server_os','UNIX')
