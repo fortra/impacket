@@ -15,6 +15,7 @@
 #   Alberto Solino (@agsolino)
 #
 from binascii import Error as BinasciiError, unhexlify
+from struct import unpack_from
 
 from impacket.dcerpc.v5.dtypes import ULONG, RPC_UNICODE_STRING, FILETIME, PRPC_SID, USHORT, RPC_SID, SID, LONG64, LPWSTR
 from impacket.dcerpc.v5.ndr import NDRSTRUCT, NDRUniConformantArray, NDRPOINTER, NDRUNION
@@ -223,6 +224,10 @@ class PACTYPE(Structure):
         ('Buffers', ':'),
     )
 
+    def fromString(self, data):
+        validate_pac(data)
+        return super().fromString(data)
+
 # 2.4 PAC_INFO_BUFFER
 class PAC_INFO_BUFFER(Structure):
     structure = (
@@ -409,6 +414,43 @@ class PAC_REQUESTOR(Structure):
         ('UserSid',':',SID),
     )
 
+
+def validate_pac(data):
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise TypeError('PAC data must be a bytes-like object')
+
+    if len(data) < 8:
+        raise ValueError('PAC header is truncated')
+
+    buffer_count, version = unpack_from('<II', data)
+    if version != 0:
+        raise ValueError('unsupported PAC version')
+
+    table_end = 8 + buffer_count * 16
+    if table_end > len(data):
+        raise ValueError('PAC buffer table is truncated')
+
+    # Validate the envelope here; individual PAC readers own buffer semantics.
+    ranges = []
+    for index in range(buffer_count):
+        _, buffer_size, offset = unpack_from(
+            '<IIQ', data, 8 + index * 16
+        )
+        if offset % 8 != 0:
+            raise ValueError('PAC buffer offset is not 8-byte aligned')
+        if offset < table_end:
+            raise ValueError('PAC buffer overlaps the descriptor table')
+
+        buffer_end = offset + buffer_size
+        if buffer_end > len(data):
+            raise ValueError('PAC buffer extends past the input')
+        if buffer_size:
+            ranges.append((offset, buffer_end))
+
+    ranges.sort()
+    for previous, current in zip(ranges, ranges[1:]):
+        if current[0] < previous[1]:
+            raise ValueError('PAC buffers overlap')
 
 def get_pad_length(data_length):
     return get_block_length(data_length) - data_length
