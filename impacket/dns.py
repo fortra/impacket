@@ -425,6 +425,7 @@ class DNS(ProtocolPacket):
             elif qtype == DNSType.MX:
                 # Preference  Unsigned 16-bit integer.
                 qrdata["Preference"] = struct.unpack("!H", data[offset:offset+self.__PREF_LEN])[0]
+                offset += self.__PREF_LEN
                 # Mail Exchanger  The name host name that provides the service. May be a label, pointer or any combination.
                 offset, mailExch = self.parseCompressedMessage(data, offset)
                 qrdata["MailExchanger"] = mailExch
