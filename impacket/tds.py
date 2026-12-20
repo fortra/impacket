@@ -955,7 +955,9 @@ class TDS_SSVARIANT(Structure):
                 if len(data) < 3:
                     return None
                 dateValue = struct.unpack("<L", data[:3] + b"\x00")[0]
-                return datetime.date.fromordinal(dateValue)
+                # TDS counts days from 0001-01-01 as 0, but date.fromordinal()
+                # treats 0001-01-01 as ordinal 1, so add 1.
+                return datetime.date.fromordinal(dateValue + 1)
 
             # Types with VARIANT_PROPBYTES = 1 (1 byte for scale)
             # TIMENTYPE, DATETIME2NTYPE, DATETIMEOFFSETNTYPE
@@ -1013,7 +1015,7 @@ class TDS_SSVARIANT(Structure):
                 secs = int(seconds % 60)
                 microsecs = int((seconds % 1) * 1000000)
 
-                date_obj = datetime.date.fromordinal(dateValue)
+                date_obj = datetime.date.fromordinal(dateValue + 1)
                 return datetime.datetime(
                     date_obj.year,
                     date_obj.month,
@@ -1058,7 +1060,7 @@ class TDS_SSVARIANT(Structure):
                 secs = int(seconds % 60)
                 microsecs = int((seconds % 1) * 1000000)
 
-                date_obj = datetime.date.fromordinal(dateValue)
+                date_obj = datetime.date.fromordinal(dateValue + 1)
                 dt = datetime.datetime(
                     date_obj.year,
                     date_obj.month,
@@ -2593,8 +2595,9 @@ class MSSQL:
                 if valueSize > 0:
                     dateBytes = data[:valueSize]
                     dateValue = struct.unpack("<L", dateBytes + b"\x00")[0]
-                    # SQL DATE is days since 0001-01-01, not Unix epoch.
-                    value = datetime.date.fromordinal(dateValue)
+                    # SQL DATE is days since 0001-01-01, counted from 0, but
+                    # date.fromordinal() treats 0001-01-01 as ordinal 1, so add 1.
+                    value = datetime.date.fromordinal(dateValue + 1)
                     data = data[valueSize:]
                 else:
                     value = None
