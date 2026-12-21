@@ -42,6 +42,7 @@ import shutil
 import string
 import hashlib
 import hmac
+import warnings
 
 from binascii import unhexlify, hexlify, a2b_hex
 from impacket.dcerpc.v5 import epm, nrpc, transport
@@ -53,7 +54,7 @@ from pyasn1.codec.der import encoder, decoder
 # For signing and session encryption
 from Cryptodome.Cipher import AES
 from Cryptodome.Hash import SHA512
-from impacket import smb, nmb, ntlm, uuid, crypto
+from impacket import smb, nmb, ntlm, uuid, crypto, wintime
 from impacket import smb3structs as smb2
 from impacket.spnego import SPNEGO_NegTokenInit, TypesMech, MechTypes, SPNEGO_NegTokenResp, ASN1_AID, \
     ASN1_SUPPORTED_MECH
@@ -142,10 +143,22 @@ def _build_smb311_encrypt_context(cipher_id: int) -> bytes:
 # TODO: Return NT ERROR Codes
 
 def getFileTime(t):
-    return smb.POSIXtoFT(t)
+    warnings.warn(
+        'getFileTime() is deprecated and will be removed in the next version of Impacket; '
+        'use impacket.wintime.posix_to_filetime() instead.',
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return wintime.posix_to_filetime(t)
 
 def getUnixTime(t):
-    return smb.FTtoPOSIX(t)
+    warnings.warn(
+        'getUnixTime() is deprecated and will be removed in the next version of Impacket; '
+        'use impacket.wintime.filetime_to_posix() instead.',
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return wintime.filetime_to_posix(t)
 
 def computeNTLMv2(identity, lmhash, nthash, serverChallenge, authenticateMessage, ntlmChallenge, type1):
     # Let's calculate the NTLMv2 Response
@@ -336,9 +349,13 @@ def isInFileJail(path, file_name):
     :return whether the file name is inside the base path or not
     :rtype bool
     """
-    path_name = os.path.join(path, file_name)
+    path_name = os.path.realpath(os.path.join(path, file_name))
     share_real_path = os.path.realpath(path)
-    return os.path.commonprefix((os.path.realpath(path_name), share_real_path)) == share_real_path
+    try:
+        return os.path.commonpath((path_name, share_real_path)) == share_real_path
+    except ValueError:
+        # Paths on different drives cannot share a common path.
+        return False
 
 
 def openFile(path, fileName, accessMode, fileAttributes, openMode, readOnly):
@@ -423,7 +440,7 @@ def queryFsInformation(path, filename, level=None, pktFlags=smb.SMB.FLAGS2_UNICO
     elif level == smb.SMB_QUERY_FS_VOLUME_INFO or level == smb2.SMB2_FILESYSTEM_VOLUME_INFO:
         data = smb.SMBQueryFsVolumeInfo()
         data['VolumeLabel'] = ''
-        data['VolumeCreationTime'] = smb.POSIXtoFT(ctime)
+        data['VolumeCreationTime'] = wintime.posix_to_filetime(ctime)
         return data.getData()
     elif level == smb.SMB_QUERY_FS_SIZE_INFO:
         data = smb.SMBQueryFsSizeInfo()
@@ -452,48 +469,48 @@ def findFirst2(path, fileName, level, searchAttributes, pktFlags=smb.SMB.FLAGS2_
         encoding = 'ascii'
 
     fileName = normalize_path(fileName)
+    path = os.path.realpath(path)
     pathName = os.path.join(path, fileName)
+    dirName, leafName = os.path.split(pathName)
+    isPattern = '*' in leafName or '?' in leafName
 
-    if not isInFileJail(path, fileName):
+    # A wildcard mask can resolve differently from the directory we actually list.
+    jailTarget = dirName if isPattern else pathName
+    if not isInFileJail(path, jailTarget):
         LOG.error("Path not in current working directory")
         return [], 0, STATUS_OBJECT_PATH_SYNTAX_BAD
 
     files = []
 
-    if pathName.find('*') == -1 and pathName.find('?') == -1:
-        # No search patterns
-        pattern = ''
-    else:
-        pattern = os.path.basename(pathName)
-        dirName = os.path.dirname(pathName)
-
-    # Always add . and .. Not that important for Windows, but Samba whines if
-    # not present (for * search only)
-    if pattern == '*':
-        files.append(os.path.join(dirName, '.'))
-        files.append(os.path.join(dirName, '..'))
-
-    if pattern != '':
+    if isPattern:
         if not os.path.exists(dirName):
             return None, 0, STATUS_OBJECT_NAME_NOT_FOUND
 
         for file in os.listdir(dirName):
-            if fnmatch.fnmatch(file.lower(), pattern.lower()):
+            if fnmatch.fnmatch(file.lower(), leafName.lower()):
                 entry = os.path.join(dirName, file)
-                if os.path.isdir(entry):
-                    if searchAttributes & smb.ATTR_DIRECTORY:
-                        files.append(entry)
-                else:
-                    files.append(entry)
-    else:
-        if os.path.exists(pathName):
-            files.append(pathName)
+                if not isInFileJail(path, entry):
+                    continue
+                if searchAttributes & smb.ATTR_DIRECTORY or not os.path.isdir(entry):
+                    files.append((entry, file))
+
+        # SMB1 expects dot entries; SMB2 only needs them for an empty listing.
+        if leafName == '*' and (not isSMB2 or not files):
+            dots = [(dirName, '.')]
+            parent = os.path.join(dirName, '..')
+            parentInShare = isInFileJail(path, parent)
+            if parentInShare or not isSMB2:
+                # SMB1's virtual parent at the share root is the root itself.
+                dots.append((parent if parentInShare else path, '..'))
+            files = dots + files
+    elif os.path.exists(pathName):
+        files.append((pathName, leafName))
 
     searchResult = []
     searchCount = len(files)
     errorCode = STATUS_SUCCESS
 
-    for i in files:
+    for i, name in files:
         if level == smb.SMB_FIND_FILE_BOTH_DIRECTORY_INFO or level == smb2.SMB2_FILE_BOTH_DIRECTORY_INFO:
             item = smb.SMBFindFileBothDirectoryInfo(flags=pktFlags)
         elif level == smb.SMB_FIND_FILE_DIRECTORY_INFO or level == smb2.SMB2_FILE_DIRECTORY_INFO:
@@ -518,29 +535,27 @@ def findFirst2(path, fileName, level, searchAttributes, pktFlags=smb.SMB.FLAGS2_
         else:
             item['ExtFileAttributes'] = smb.ATTR_NORMAL | smb.ATTR_ARCHIVE
 
-        item['FileName'] = os.path.basename(i).encode(encoding)
+        item['FileName'] = name.encode(encoding)
 
         if level in [smb.SMB_FIND_FILE_BOTH_DIRECTORY_INFO, smb2.SMB2_FILE_BOTH_DIRECTORY_INFO,
                      smb.SMB_FIND_FILE_ID_BOTH_DIRECTORY_INFO, smb2.SMB2_FILE_ID_BOTH_DIRECTORY_INFO]:
             item['EaSize'] = 0
             item['EndOfFile'] = size
             item['AllocationSize'] = size
-            item['CreationTime'] = smb.POSIXtoFT(ctime)
-            item['LastAccessTime'] = smb.POSIXtoFT(atime)
-            item['LastWriteTime'] = smb.POSIXtoFT(mtime)
-            item['LastChangeTime'] = smb.POSIXtoFT(mtime)
+            item['CreationTime'] = wintime.posix_to_filetime(ctime)
+            item['LastAccessTime'] = wintime.posix_to_filetime(atime)
+            item['LastWriteTime'] = wintime.posix_to_filetime(mtime)
+            item['LastChangeTime'] = wintime.posix_to_filetime(mtime)
             item['ShortName'] = '\x00' * 24
-            item['FileName'] = os.path.basename(i).encode(encoding)
             padLen = (8 - (len(item) % 8)) % 8
             item['NextEntryOffset'] = len(item) + padLen
         elif level in [smb.SMB_FIND_FILE_DIRECTORY_INFO, smb2.SMB2_FILE_DIRECTORY_INFO]:
             item['EndOfFile'] = size
             item['AllocationSize'] = size
-            item['CreationTime'] = smb.POSIXtoFT(ctime)
-            item['LastAccessTime'] = smb.POSIXtoFT(atime)
-            item['LastWriteTime'] = smb.POSIXtoFT(mtime)
-            item['LastChangeTime'] = smb.POSIXtoFT(mtime)
-            item['FileName'] = os.path.basename(i).encode(encoding)
+            item['CreationTime'] = wintime.posix_to_filetime(ctime)
+            item['LastAccessTime'] = wintime.posix_to_filetime(atime)
+            item['LastWriteTime'] = wintime.posix_to_filetime(mtime)
+            item['LastChangeTime'] = wintime.posix_to_filetime(mtime)
             padLen = (8 - (len(item) % 8)) % 8
             item['NextEntryOffset'] = len(item) + padLen
         elif level in [smb.SMB_FIND_FILE_FULL_DIRECTORY_INFO, smb.SMB_FIND_FILE_ID_FULL_DIRECTORY_INFO,
@@ -548,10 +563,10 @@ def findFirst2(path, fileName, level, searchAttributes, pktFlags=smb.SMB.FLAGS2_
             item['EaSize'] = 0
             item['EndOfFile'] = size
             item['AllocationSize'] = size
-            item['CreationTime'] = smb.POSIXtoFT(ctime)
-            item['LastAccessTime'] = smb.POSIXtoFT(atime)
-            item['LastWriteTime'] = smb.POSIXtoFT(mtime)
-            item['LastChangeTime'] = smb.POSIXtoFT(mtime)
+            item['CreationTime'] = wintime.posix_to_filetime(ctime)
+            item['LastAccessTime'] = wintime.posix_to_filetime(atime)
+            item['LastWriteTime'] = wintime.posix_to_filetime(mtime)
+            item['LastChangeTime'] = wintime.posix_to_filetime(mtime)
             padLen = (8 - (len(item) % 8)) % 8
             item['NextEntryOffset'] = len(item) + padLen
         elif level == smb.SMB_FIND_INFO_STANDARD:
@@ -599,17 +614,17 @@ def queryPathInformation(path, filename, level):
 
             if level == smb.SMB_QUERY_FILE_BASIC_INFO:
                 infoRecord = smb.SMBQueryFileBasicInfo()
-                infoRecord['CreationTime'] = smb.POSIXtoFT(ctime)
-                infoRecord['LastAccessTime'] = smb.POSIXtoFT(atime)
-                infoRecord['LastWriteTime'] = smb.POSIXtoFT(mtime)
-                infoRecord['LastChangeTime'] = smb.POSIXtoFT(mtime)
+                infoRecord['CreationTime'] = wintime.posix_to_filetime(ctime)
+                infoRecord['LastAccessTime'] = wintime.posix_to_filetime(atime)
+                infoRecord['LastWriteTime'] = wintime.posix_to_filetime(mtime)
+                infoRecord['LastChangeTime'] = wintime.posix_to_filetime(mtime)
                 infoRecord['ExtFileAttributes'] = fileAttributes
             elif level == smb2.SMB2_FILE_BASIC_INFO:
                 infoRecord = smb2.FILE_BASIC_INFORMATION()
-                infoRecord['CreationTime'] = smb.POSIXtoFT(ctime)
-                infoRecord['LastAccessTime'] = smb.POSIXtoFT(atime)
-                infoRecord['LastWriteTime'] = smb.POSIXtoFT(mtime)
-                infoRecord['ChangeTime'] = smb.POSIXtoFT(mtime)
+                infoRecord['CreationTime'] = wintime.posix_to_filetime(ctime)
+                infoRecord['LastAccessTime'] = wintime.posix_to_filetime(atime)
+                infoRecord['LastWriteTime'] = wintime.posix_to_filetime(mtime)
+                infoRecord['ChangeTime'] = wintime.posix_to_filetime(mtime)
                 infoRecord['FileAttributes'] = fileAttributes
             elif level == smb.SMB_QUERY_FILE_STANDARD_INFO:
                 infoRecord = smb.SMBQueryFileStandardInfo()
@@ -630,10 +645,10 @@ def queryPathInformation(path, filename, level):
                     infoRecord['Directory'] = 0
             elif level == smb.SMB_QUERY_FILE_ALL_INFO:
                 infoRecord = smb.SMBQueryFileAllInfo()
-                infoRecord['CreationTime'] = smb.POSIXtoFT(ctime)
-                infoRecord['LastAccessTime'] = smb.POSIXtoFT(atime)
-                infoRecord['LastWriteTime'] = smb.POSIXtoFT(mtime)
-                infoRecord['LastChangeTime'] = smb.POSIXtoFT(mtime)
+                infoRecord['CreationTime'] = wintime.posix_to_filetime(ctime)
+                infoRecord['LastAccessTime'] = wintime.posix_to_filetime(atime)
+                infoRecord['LastWriteTime'] = wintime.posix_to_filetime(mtime)
+                infoRecord['LastChangeTime'] = wintime.posix_to_filetime(mtime)
                 infoRecord['ExtFileAttributes'] = fileAttributes
                 infoRecord['AllocationSize'] = size
                 infoRecord['EndOfFile'] = size
@@ -653,10 +668,10 @@ def queryPathInformation(path, filename, level):
                 infoRecord['ModeInformation'] = smb2.FILE_MODE_INFORMATION()
                 infoRecord['AlignmentInformation'] = smb2.FILE_ALIGNMENT_INFORMATION()
                 infoRecord['NameInformation'] = smb2.FILE_NAME_INFORMATION()
-                infoRecord['BasicInformation']['CreationTime'] = smb.POSIXtoFT(ctime)
-                infoRecord['BasicInformation']['LastAccessTime'] = smb.POSIXtoFT(atime)
-                infoRecord['BasicInformation']['LastWriteTime'] = smb.POSIXtoFT(mtime)
-                infoRecord['BasicInformation']['ChangeTime'] = smb.POSIXtoFT(mtime)
+                infoRecord['BasicInformation']['CreationTime'] = wintime.posix_to_filetime(ctime)
+                infoRecord['BasicInformation']['LastAccessTime'] = wintime.posix_to_filetime(atime)
+                infoRecord['BasicInformation']['LastWriteTime'] = wintime.posix_to_filetime(mtime)
+                infoRecord['BasicInformation']['ChangeTime'] = wintime.posix_to_filetime(mtime)
                 if os.path.isdir(pathName):
                     infoRecord['BasicInformation']['FileAttributes'] = smb.SMB_FILE_ATTRIBUTE_DIRECTORY
                     infoRecord['StandardInformation']['Directory'] = 1
@@ -678,10 +693,10 @@ def queryPathInformation(path, filename, level):
                 infoRecord['NameInformation']['FileNameLength'] = len(fileName.encode('utf-16le'))
             elif level == smb2.SMB2_FILE_NETWORK_OPEN_INFO:
                 infoRecord = smb.SMBFileNetworkOpenInfo()
-                infoRecord['CreationTime'] = smb.POSIXtoFT(ctime)
-                infoRecord['LastAccessTime'] = smb.POSIXtoFT(atime)
-                infoRecord['LastWriteTime'] = smb.POSIXtoFT(mtime)
-                infoRecord['ChangeTime'] = smb.POSIXtoFT(mtime)
+                infoRecord['CreationTime'] = wintime.posix_to_filetime(ctime)
+                infoRecord['LastAccessTime'] = wintime.posix_to_filetime(atime)
+                infoRecord['LastWriteTime'] = wintime.posix_to_filetime(mtime)
+                infoRecord['ChangeTime'] = wintime.posix_to_filetime(mtime)
                 infoRecord['AllocationSize'] = size
                 infoRecord['EndOfFile'] = size
                 infoRecord['FileAttributes'] = fileAttributes
@@ -832,12 +847,16 @@ class TRANS2Commands:
         setPathInfoParameters = smb.SMBSetPathInformation_Parameters(flags=recvPacket['Flags2'], data=parameters)
         if recvPacket['Tid'] in connData['ConnectedShares']:
             path = connData['ConnectedShares'][recvPacket['Tid']]['path']
+            readOnly = connData['ConnectedShares'][recvPacket['Tid']]['read only'] == 'yes'
             fileName = normalize_path(decodeSMBString(recvPacket['Flags2'], setPathInfoParameters['FileName']), path)
             pathName = os.path.join(path, fileName)
 
-            if isInFileJail(path, fileName):
+            if not isInFileJail(path, fileName):
                 smbServer.log("Path not in current working directory", connData=connData)
                 errorCode = STATUS_OBJECT_PATH_SYNTAX_BAD
+
+            elif readOnly:
+                errorCode = STATUS_ACCESS_DENIED
 
             elif os.path.exists(pathName):
                 informationLevel = setPathInfoParameters['InformationLevel']
@@ -848,12 +867,12 @@ class TRANS2Commands:
                     if atime == 0:
                         atime = -1
                     else:
-                        atime = smb.FTtoPOSIX(atime)
+                        atime = wintime.filetime_to_posix(atime)
                     mtime = infoRecord['LastWriteTime']
                     if mtime == 0:
                         mtime = -1
                     else:
-                        mtime = smb.FTtoPOSIX(mtime)
+                        mtime = wintime.filetime_to_posix(mtime)
                     if mtime != -1 or atime != -1:
                         os.utime(pathName, (atime, mtime))
                 else:
@@ -901,19 +920,18 @@ class TRANS2Commands:
                     if atime == 0:
                         atime = -1
                     else:
-                        atime = smb.FTtoPOSIX(atime)
+                        atime = wintime.filetime_to_posix(atime)
                     mtime = infoRecord['LastWriteTime']
                     if mtime == 0:
                         mtime = -1
                     else:
-                        mtime = smb.FTtoPOSIX(mtime)
+                        mtime = wintime.filetime_to_posix(mtime)
                     os.utime(fileName, (atime, mtime))
                 elif informationLevel == smb.SMB_SET_FILE_END_OF_FILE_INFO:
                     fileHandle = connData['OpenedFiles'][setFileInfoParameters['FID']]['FileHandle']
                     infoRecord = smb.SMBSetFileEndOfFileInfo(data)
-                    if infoRecord['EndOfFile'] > 0:
-                        os.lseek(fileHandle, infoRecord['EndOfFile'] - 1, 0)
-                        os.write(fileHandle, b'\x00')
+                    # set the file size to EndOfFile: truncate or extend with zeros, keeping existing contents
+                    os.ftruncate(fileHandle, infoRecord['EndOfFile'])
                 else:
                     smbServer.log('Unknown level for set file info! 0x%x' % setFileInfoParameters['InformationLevel'],
                                   logging.ERROR, connData=connData)
@@ -1061,7 +1079,9 @@ class TRANS2Commands:
         findFirst2Parameters = smb.SMBFindFirst2_Parameters(recvPacket['Flags2'], data=parameters)
 
         if recvPacket['Tid'] in connData['ConnectedShares']:
-            path = connData['ConnectedShares'][recvPacket['Tid']]['path']
+            path = connData['ConnectedShares'][recvPacket['Tid']].get('path')
+            if not path:
+                return respSetup, respParameters, respData, STATUS_ACCESS_DENIED
 
             searchResult, searchCount, errorCode = findFirst2(path,
                                                               decodeSMBString(recvPacket['Flags2'],
@@ -2329,6 +2349,11 @@ class SMBCommands:
                             else:
                                 if readOnly:
                                     mode = os.O_RDONLY
+                                elif os.path.isdir(pathName) and not mode & (os.O_CREAT | os.O_TRUNC):
+                                    # POSIX refuses to open a directory for writing (EISDIR) but clients ask for
+                                    # access rights that are valid on a directory, e.g. FILE_ADD_FILE (same bit as
+                                    # FILE_WRITE_DATA), so open it read-only instead of denying the access
+                                    mode = os.O_RDONLY
                                 fid = os.open(pathName, mode)
                     except Exception as e:
                         smbServer.log("NTCreateAndX: %s,%s,%s" % (pathName, mode, e), logging.ERROR, connData=connData)
@@ -2559,29 +2584,37 @@ class SMBCommands:
             if struct.unpack('B', sessionSetupData['SecurityBlob'][0:1])[0] == ASN1_AID:
                 # NEGOTIATE packet
                 blob = SPNEGO_NegTokenInit(sessionSetupData['SecurityBlob'])
-                token = blob['MechToken']
-                if len(blob['MechTypes'][0]) > 0:
-                    # Is this GSSAPI NTLM or something else we don't support?
-                    mechType = blob['MechTypes'][0]
-                    if mechType != TypesMech['NTLMSSP - Microsoft NTLM Security Support Provider']:
-                        # Nope, do we know it?
-                        if mechType in MechTypes:
-                            mechStr = MechTypes[mechType]
-                        else:
-                            mechStr = hexlify(mechType)
-                        smbServer.log("Unsupported MechType '%s'" % mechStr, logging.DEBUG, connData=connData)
-                        # We don't know the token, we answer back again saying
-                        # we just support NTLM.
-                        # ToDo: Build this into a SPNEGO_NegTokenResp()
-                        respToken = b'\xa1\x15\x30\x13\xa0\x03\x0a\x01\x03\xa1\x0c\x06\x0a\x2b\x06\x01\x04\x01\x82\x37\x02\x02\x0a'
-                        respParameters['SecurityBlobLength'] = len(respToken)
-                        respData['SecurityBlobLength'] = respParameters['SecurityBlobLength']
-                        respData['SecurityBlob'] = respToken
-                        respData['NativeOS'] = encodeSMBString(recvPacket['Flags2'], smbServer.getServerOS())
-                        respData['NativeLanMan'] = encodeSMBString(recvPacket['Flags2'], smbServer.getServerOS())
-                        respSMBCommand['Parameters'] = respParameters
-                        respSMBCommand['Data'] = respData
-                        return [respSMBCommand], None, STATUS_MORE_PROCESSING_REQUIRED
+                mechTypes = blob['MechTypes'] if 'MechTypes' in blob.fields else []
+                negoexOffered = TypesMech['NEGOEX - SPNEGO Extended Negotiation Security Mechanism'] in mechTypes
+
+                if negoexOffered:
+                    smbServer.log("NEGOEX was offered by the client but NEGOEX/PKU2U is not supported yet", logging.DEBUG, connData=connData)
+
+                mechType = mechTypes[0] if mechTypes else None
+                ntlmMech = TypesMech['NTLMSSP - Microsoft NTLM Security Support Provider']
+                if mechType != ntlmMech:
+                    if mechType in MechTypes:
+                        mechStr = MechTypes[mechType]
+                    elif mechType is not None:
+                        mechStr = hexlify(mechType)
+                    else:
+                        mechStr = 'none'
+                    smbServer.log("Unsupported MechType '%s'" % mechStr, logging.DEBUG, connData=connData)
+
+                    respToken = SPNEGO_NegTokenResp()
+                    respToken['NegState'] = b'\x03'  # request-mic
+                    respToken['SupportedMech'] = ntlmMech
+                    respToken = respToken.getData()
+                    respParameters['SecurityBlobLength'] = len(respToken)
+                    respData['SecurityBlobLength'] = respParameters['SecurityBlobLength']
+                    respData['SecurityBlob'] = respToken
+                    respData['NativeOS'] = encodeSMBString(recvPacket['Flags2'], smbServer.getServerOS())
+                    respData['NativeLanMan'] = encodeSMBString(recvPacket['Flags2'], smbServer.getServerOS())
+                    respSMBCommand['Parameters'] = respParameters
+                    respSMBCommand['Data'] = respData
+                    return [respSMBCommand], None, STATUS_MORE_PROCESSING_REQUIRED
+
+                token = blob['MechToken'] if 'MechToken' in blob.fields else b''
 
             elif struct.unpack('B', sessionSetupData['SecurityBlob'][0:1])[0] == ASN1_SUPPORTED_MECH:
                 # AUTH packet
@@ -2947,8 +2980,8 @@ class SMB2Commands:
         respSMBCommand['MaxTransactSize'] = 65536
         respSMBCommand['MaxReadSize'] = 65536
         respSMBCommand['MaxWriteSize'] = 65536
-        respSMBCommand['SystemTime'] = smb.POSIXtoFT(calendar.timegm(time.gmtime()))
-        respSMBCommand['ServerStartTime'] = smb.POSIXtoFT(calendar.timegm(time.gmtime()))
+        respSMBCommand['SystemTime'] = wintime.posix_to_filetime(calendar.timegm(time.gmtime()))
+        respSMBCommand['ServerStartTime'] = wintime.posix_to_filetime(calendar.timegm(time.gmtime()))
         respSMBCommand['SecurityBufferOffset'] = 0x80
 
         blob = SPNEGO_NegTokenInit()
@@ -3349,6 +3382,9 @@ class SMB2Commands:
         if struct.unpack('B', securityBlob[0:1])[0] == ASN1_AID:
             # NEGOTIATE packet
             blob = SPNEGO_NegTokenInit(securityBlob)
+            #Check if NEGOEX was offered by the client for now, as we havent implemented/supported yet
+            if blob.isNegoExOffered():
+                smbServer.log("NEGOEX was offered by the client but NEGOEX/PKU2U is not supported yet", logging.DEBUG, connData=connData)
             token = blob['MechToken']
             if len(blob['MechTypes'][0]) > 0:
                 # Is this GSSAPI NTLM or something else we don't support?
@@ -3619,6 +3655,11 @@ class SMB2Commands:
                             else:
                                 if readOnly:
                                     mode = os.O_RDONLY
+                                elif os.path.isdir(pathName) and not mode & (os.O_CREAT | os.O_TRUNC):
+                                    # POSIX refuses to open a directory for writing (EISDIR) but clients ask for
+                                    # access rights that are valid on a directory, e.g. FILE_ADD_FILE (same bit as
+                                    # FILE_WRITE_DATA), so open it read-only instead of denying the access
+                                    mode = os.O_RDONLY
                                 fid = os.open(pathName, mode)
                     except Exception as e:
                         smbServer.log("SMB2_CREATE: %s,%s,%s" % (pathName, mode, e), logging.ERROR, connData=connData)
@@ -3857,20 +3898,19 @@ class SMB2Commands:
                         if atime == 0:
                             atime = -1
                         else:
-                            atime = smb.FTtoPOSIX(atime)
+                            atime = wintime.filetime_to_posix(atime)
                         mtime = infoRecord['ChangeTime']
                         if mtime == 0:
                             mtime = -1
                         else:
-                            mtime = smb.FTtoPOSIX(mtime)
+                            mtime = wintime.filetime_to_posix(mtime)
                         if atime > 0 and mtime > 0:
                             os.utime(pathName, (atime, mtime))
                     elif informationLevel == smb2.SMB2_FILE_END_OF_FILE_INFO:
                         fileHandle = connData['OpenedFiles'][fileID]['FileHandle']
                         infoRecord = smb.SMBSetFileEndOfFileInfo(setInfo['Buffer'])
-                        if infoRecord['EndOfFile'] > 0:
-                            os.lseek(fileHandle, infoRecord['EndOfFile'] - 1, 0)
-                            os.write(fileHandle, b'\x00')
+                        # set the file size to EndOfFile: truncate or extend with zeros, keeping existing contents
+                        os.ftruncate(fileHandle, infoRecord['EndOfFile'])
                     elif informationLevel == smb2.SMB2_FILE_RENAME_INFO:
                         renameInfo = smb2.FILE_RENAME_INFORMATION_TYPE_2(setInfo['Buffer'])
                         newFileName = normalize_path(renameInfo['FileName'].decode('utf-16le'))
@@ -4057,7 +4097,8 @@ class SMB2Commands:
         respSMBCommand['Buffer'] = b'\x00'
 
         # The server MUST locate the tree connection, as specified in section 3.3.5.2.11.
-        if (recvPacket['TreeID'] in connData['ConnectedShares']) is False:
+        sharePath = connData['ConnectedShares'].get(recvPacket['TreeID'], {}).get('path')
+        if not sharePath:
             return [smb2.SMB2Error()], None, STATUS_NETWORK_NAME_DELETED
 
         # Next, the server MUST locate the open for the directory to be queried
@@ -4111,6 +4152,10 @@ class SMB2Commands:
         # SHOULD<327> set Open.EnumerationSearchPattern as "*" to search all entries.
 
         pattern = queryDirectoryRequest['Buffer'].decode('utf-16le')
+        # SMB paths use Windows syntax even when the server runs on Unix.
+        if '\x00' in pattern or pattern.startswith(('/', '\\')) or ntpath.splitdrive(pattern)[0]:
+            return [smb2.SMB2Error()], None, STATUS_OBJECT_PATH_SYNTAX_BAD
+
         if connData['OpenedFiles'][fileID]['Open']['EnumerationLocation'] == 0 and \
                 connData['OpenedFiles'][fileID]['Open']['EnumerationSearchPattern'] == '':
             if pattern == '':
@@ -4124,19 +4169,18 @@ class SMB2Commands:
                 queryDirectoryRequest['FileNameLength'] > 0:
             connData['OpenedFiles'][fileID]['Open']['EnumerationSearchPattern'] = pattern
 
-        pathName = os.path.join(os.path.normpath(connData['OpenedFiles'][fileID]['FileName']), pattern)
-        searchResult, searchCount, errorCode = findFirst2(os.path.dirname(pathName),
-                                                          os.path.basename(pathName),
-                                                          queryDirectoryRequest['FileInformationClass'],
-                                                          smb.ATTR_DIRECTORY, isSMB2=True)
+        # Search relative to the opened directory, but always jail the search
+        # against the tree's configured share root, not the pattern's parent.
+        try:
+            relativeDirectory = os.path.relpath(fileName, sharePath)
+        except ValueError:  # The open and the share are on different drives.
+            return [smb2.SMB2Error()], None, STATUS_OBJECT_PATH_SYNTAX_BAD
+        searchPath = os.path.join(relativeDirectory, pattern)
+        searchResult, searchCount, errorCode = findFirst2(
+            sharePath, searchPath, queryDirectoryRequest['FileInformationClass'], smb.ATTR_DIRECTORY, isSMB2=True)
 
         if errorCode != STATUS_SUCCESS:
             return [smb2.SMB2Error()], None, errorCode
-
-        if searchCount > 2 and pattern == '*':
-            # strip . and ..
-            searchCount -= 2
-            searchResult = searchResult[2:]
 
         if searchCount == 0 and connData['OpenedFiles'][fileID]['Open']['EnumerationLocation'] == 0:
             return [smb2.SMB2Error()], None, STATUS_NO_SUCH_FILE

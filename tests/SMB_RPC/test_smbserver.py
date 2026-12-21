@@ -21,13 +21,13 @@
 #         [ ] lanMan
 #         [ ] transactNamedPipe
 #     [ ] TRANS2Commands
-#         [ ] setPathInformation
+#         [x] setPathInformation
 #         [ ] setFileInformation
 #         [ ] queryPathInformation
 #         [ ] queryFileInformation
 #         [ ] queryFsInformation
 #         [ ] findNext2
-#         [ ] findFirst2
+#         [x] findFirst2
 #     [ ] SMBCommands
 #         [ ] smbTransaction
 #         [ ] smbNTTransact
@@ -65,7 +65,7 @@
 #         [ ] smb2Write
 #         [ ] smb2Read
 #         [ ] smb2Flush
-#         [ ] smb2QueryDirectory
+#         [x] smb2QueryDirectory
 #         [ ] smb2ChangeNotify
 #         [ ] smb2Echo
 #         [ ] smb2TreeDisconnect
@@ -74,18 +74,28 @@
 #         [ ] smb2Lock
 #         [ ] smb2Cancel
 #
+import os
 import unittest
 from time import sleep
-from os.path import exists, join
+from os.path import exists, getmtime, join
 from os import mkdir, rmdir, remove, urandom
 from multiprocessing import Process
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 
-from six import PY2, StringIO, BytesIO, b, assertRaisesRegex, assertCountEqual
+from six import StringIO, BytesIO, b, assertRaisesRegex, assertCountEqual
 
+from impacket import smb, wintime
 from impacket.smb import SMB_DIALECT
-from impacket.smbserver import normalize_path, isInFileJail, SimpleSMBServer, SMBSERVER, SMB2Commands
+from impacket.smbserver import (
+    normalize_path, isInFileJail, SimpleSMBServer, SMBSERVER, SMB2Commands, TRANS2Commands,
+)
 from impacket.smbconnection import SMBConnection, SessionError, compute_lmhash, compute_nthash
-from impacket.nt_errors import STATUS_NOT_SUPPORTED
+from impacket.nt_errors import (
+    STATUS_ACCESS_DENIED, STATUS_NETWORK_NAME_DELETED, STATUS_NOT_SUPPORTED, STATUS_OBJECT_PATH_SYNTAX_BAD,
+    STATUS_SUCCESS,
+)
 from impacket import smb3structs as smb2
 from threading import Thread
 
@@ -147,13 +157,15 @@ class SMBServerUnitTests(unittest.TestCase):
         self.assertEqual(normalize_path("//filepath", 'path'), "/filepath")
 
     def test_isInFileJail(self):
-        """Test validation of common prefix path.
+        """Test validation of common path.
         """
         jail_path = "/tmp/jail_path"
         self.assertTrue(isInFileJail(jail_path, "filename"))
         self.assertTrue(isInFileJail(jail_path, "./filename"))
         self.assertTrue(isInFileJail(jail_path, "../jail_path/filename"))
 
+        self.assertFalse(isInFileJail(jail_path, "../jail_path_secret/filename"))
+        self.assertFalse(isInFileJail(jail_path, "../jail_path2/filename"))
         self.assertFalse(isInFileJail(jail_path, "/filename"))
         self.assertFalse(isInFileJail(jail_path, "/tmp/filename"))
         self.assertFalse(isInFileJail(jail_path, "../filename"))
@@ -168,6 +180,218 @@ class SMBServerUnitTests(unittest.TestCase):
         self.assertFalse(isInFileJail(jail_path, "/tmp/filename"))
         self.assertFalse(isInFileJail(jail_path, "../filename"))
         self.assertFalse(isInFileJail(jail_path, "../../filename"))
+
+
+class SMBServerDirectorySearchTests(unittest.TestCase):
+    """Exercise server-side directory searches without opening a socket."""
+
+    tree_id = 1
+    file_id = b'\x01' * 16
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        # A Windows TEMP path can contain a DOS short-name alias.
+        root = Path(temp.name).resolve()
+        self.share = root / 'share'
+        self.subdir = self.share / 'subdir'
+        self.subdir.mkdir(parents=True)
+        (self.share / 'root.txt').touch()
+        (self.subdir / 'inside.txt').touch()
+        self.outside = root / 'share-outside'
+        self.outside.mkdir()
+        (self.outside / 'outside.txt').touch()
+        self.connection = {'ConnectedShares': {self.tree_id: {'path': str(self.share)}}, 'SIDs': {}}
+        self.server = Mock(spec=SMBSERVER)
+        self.server.getConnectionData.return_value = self.connection
+
+    def _query_directory(self, directory, pattern, tree_id=None):
+        self.connection['OpenedFiles'] = {
+            self.file_id: {'FileName': str(directory), 'Open': {
+                'EnumerationLocation': 0, 'EnumerationSearchPattern': '',
+            }},
+        }
+        request = smb2.SMB2QueryDirectory()
+        request['FileInformationClass'] = smb2.FILE_DIRECTORY_INFORMATION
+        request['FileID'] = self.file_id
+        request['OutputBufferLength'] = 4096
+        request['Buffer'] = pattern.encode('utf-16le')
+        request['FileNameLength'] = len(request['Buffer'])
+        return SMB2Commands.smb2QueryDirectory(
+            'test', self.server, {'TreeID': self.tree_id if tree_id is None else tree_id, 'Data': request.getData()})
+
+    def _entry_names(self, response):
+        return [entry['FileName'].decode('utf-16le') for entry in self._directory_entries(response['Buffer'])]
+
+    def _directory_entries(self, data):
+        while data:
+            entry = smb.SMBFindFileDirectoryInfo(flags=smb.SMB.FLAGS2_UNICODE, data=data)
+            yield entry
+            offset = entry['NextEntryOffset']
+            if offset == 0:
+                break
+            self.assertLess(offset, len(data))
+            data = data[offset:]
+
+    def _find_first2(self, pattern):
+        flags = smb.SMB.FLAGS2_UNICODE
+        request = smb.SMBFindFirst2_Parameters(flags)
+        request['SearchAttributes'] = smb.ATTR_DIRECTORY
+        request['SearchCount'] = 10
+        request['Flags'] = 0
+        request['InformationLevel'] = smb.SMB_FIND_FILE_DIRECTORY_INFO
+        request['SearchStorageType'] = 0
+        request['FileName'] = pattern.encode('utf-16le')
+        _, _, data, status = TRANS2Commands.findFirst2(
+            'test', self.server, {'Tid': self.tree_id, 'Flags2': flags}, request.getData(), b'', 4096)
+        return data, status
+
+    def _link_directory(self, name, target):
+        link = self.share / name
+        if os.name == 'nt':
+            # NTFS directory junctions do not require symlink privileges.
+            try:
+                from _winapi import CreateJunction
+            except ImportError:
+                self.skipTest('Windows directory junctions are unavailable')
+            try:
+                CreateJunction(str(target), str(link))
+            except OSError as exc:
+                if exc.winerror not in (1, 5, 50, 1314):
+                    raise
+                self.skipTest('Cannot create a directory junction: %s' % exc)
+            self.addCleanup(link.rmdir)
+        else:
+            link.symlink_to(target, target_is_directory=True)
+
+    def test_smb2_query_directory_rejects_escaping_patterns(self):
+        for directory, pattern in (
+            (self.share, '../share-outside/*'),
+            (self.share, r'..\share-outside\*.txt'),
+            (self.share, '../missing/*'),
+            (self.subdir, '../../share-outside/outside.txt'),
+            (self.share, str(self.outside / '*')),
+            (self.share, str(self.share / '*')),
+            (self.share, r'\share-outside\*'),
+            (self.share, r'C:share-outside\*'),
+            (self.share, '[!\x00]*.txt'),
+        ):
+            with self.subTest(directory=directory, pattern=pattern):
+                commands, _, status = self._query_directory(directory, pattern)
+                self.assertEqual(status, STATUS_OBJECT_PATH_SYNTAX_BAD)
+                self.assertIsInstance(commands[0], smb2.SMB2Error)
+
+    def test_smb2_query_directory_rejects_link_outside_share(self):
+        self._link_directory('linked', self.outside)
+        for pattern in ('linked/*.txt', 'linked/[!\x00]*.txt'):
+            with self.subTest(pattern=pattern):
+                commands, _, status = self._query_directory(self.share, pattern)
+                self.assertEqual(status, STATUS_OBJECT_PATH_SYNTAX_BAD)
+                self.assertIsInstance(commands[0], smb2.SMB2Error)
+
+    @unittest.skipIf(os.name == 'nt', 'Windows filenames cannot contain wildcards')
+    def test_smb2_query_directory_checks_directory_not_literal_mask_target(self):
+        # The literal mask resolves back into the share, but listdir would run
+        # on the outside directory and disclose the other matching file.
+        (self.outside / '*.txt').symlink_to(self.share / 'root.txt')
+        commands, _, status = self._query_directory(self.share, '../share-outside/*.txt')
+        self.assertEqual(status, STATUS_OBJECT_PATH_SYNTAX_BAD)
+        self.assertIsInstance(commands[0], smb2.SMB2Error)
+
+    def test_smb2_query_directory_skips_match_pointing_outside(self):
+        self._link_directory('linked', self.outside)
+        self._link_directory('linked-inside', self.subdir)
+        commands, _, status = self._query_directory(self.share, '*')
+        self.assertEqual(status, STATUS_SUCCESS)
+        self.assertCountEqual(self._entry_names(commands[0]), ['root.txt', 'subdir', 'linked-inside'])
+
+    def test_smb2_query_directory_does_not_return_share_parent(self):
+        for pattern in ('./*', '*'):
+            with self.subTest(pattern=pattern):
+                commands, _, status = self._query_directory(self.share, pattern)
+                self.assertEqual(status, STATUS_SUCCESS)
+                names = self._entry_names(commands[0])
+                self.assertNotIn('..', names)
+                self.assertIn('root.txt', names)
+                self.assertIn('subdir', names)
+
+        empty = self.share.parent / 'empty-share'
+        empty.mkdir()
+        self.connection['ConnectedShares'][self.tree_id]['path'] = str(empty)
+        commands, _, status = self._query_directory(empty, '*')
+        self.assertEqual(status, STATUS_SUCCESS)
+        self.assertEqual(self._entry_names(commands[0]), ['.'])
+        (empty / 'only.txt').touch()
+        commands, _, status = self._query_directory(empty, '*')
+        self.assertEqual(status, STATUS_SUCCESS)
+        self.assertEqual(self._entry_names(commands[0]), ['only.txt'])
+
+    def test_smb2_query_directory_rejects_tree_without_path(self):
+        # A handle opened on the disk share paired with a pathless tree or IPC$.
+        other_tree = self.tree_id + 1
+        for share in ({}, {'path': '', 'shareName': 'IPC$'}):
+            with self.subTest(share=share):
+                self.connection['ConnectedShares'][other_tree] = share
+                commands, _, status = self._query_directory(self.subdir, '*.txt', tree_id=other_tree)
+                self.assertEqual(status, STATUS_NETWORK_NAME_DELETED)
+                self.assertIsInstance(commands[0], smb2.SMB2Error)
+
+    def test_smb2_query_directory_lists_inside_share(self):
+        for directory, pattern, expected in (
+            (self.share, '', 'root.txt'),
+            (self.share, 'root.txt', 'root.txt'),
+            (self.subdir, '*.txt', 'inside.txt'),
+            (self.share, r'subdir\*.txt', 'inside.txt'),
+            (self.subdir, '../*.txt', 'root.txt'),
+        ):
+            with self.subTest(directory=directory, pattern=pattern):
+                commands, _, status = self._query_directory(directory, pattern)
+                self.assertEqual(status, STATUS_SUCCESS)
+                names = self._entry_names(commands[0])
+                self.assertIn(expected, names)
+                self.assertNotIn('outside.txt', names)
+
+    def test_smb1_find_first2_rejects_escaping_pattern(self):
+        data, status = self._find_first2(r'..\share-outside\*.txt')
+        self.assertEqual(status, STATUS_OBJECT_PATH_SYNTAX_BAD)
+        self.assertEqual(data, b'')
+
+    @unittest.skipIf(os.name == 'nt', 'Windows filenames cannot contain wildcards')
+    def test_smb1_find_first2_checks_directory_not_literal_mask_target(self):
+        (self.outside / '*.txt').symlink_to(self.share / 'root.txt')
+        data, status = self._find_first2('../share-outside/*.txt')
+        self.assertEqual(status, STATUS_OBJECT_PATH_SYNTAX_BAD)
+        self.assertEqual(data, b'')
+
+    def test_smb1_find_first2_skips_match_pointing_outside(self):
+        self._link_directory('linked', self.outside)
+        self._link_directory('linked-inside', self.subdir)
+        data, status = self._find_first2('*')
+        self.assertEqual(status, STATUS_SUCCESS)
+        self.assertCountEqual(
+            (entry['FileName'].decode('utf-16le') for entry in self._directory_entries(data)),
+            ['.', '..', 'root.txt', 'subdir', 'linked-inside'],
+        )
+
+    def test_smb1_find_first2_keeps_dot_entries_inside_share(self):
+        share_time = 1680000000
+        os.utime(self.share, (share_time, share_time))
+        os.utime(self.share.parent, (1690000000, 1690000000))
+        for pattern in ('*', 'subdir/*'):
+            with self.subTest(pattern=pattern):
+                data, status = self._find_first2(pattern)
+                self.assertEqual(status, STATUS_SUCCESS)
+                entries = {entry['FileName'].decode('utf-16le'): entry for entry in self._directory_entries(data)}
+                self.assertIn('.', entries)
+                self.assertEqual(wintime.filetime_to_posix(entries['..']['LastWriteTime']), share_time)
+
+    def test_smb1_find_first2_rejects_tree_without_path(self):
+        for share in ({}, {'path': '', 'shareName': 'IPC$'}):
+            with self.subTest(share=share):
+                self.connection['ConnectedShares'][self.tree_id] = share
+                data, status = self._find_first2('*')
+                self.assertEqual(status, STATUS_ACCESS_DENIED)
+                self.assertEqual(data, b'')
 
 
 class SimpleSMBServerFuncTests(unittest.TestCase):
@@ -197,6 +421,9 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
     share_new_file = "jail_new_file"
     share_unjailed_file = "unjailed_file"
     share_unjailed_new_file = "unjailed_new_file"
+    share_prefixed_directory = share_path + "_secret"
+    share_prefixed_file = "prefixed_file"
+    share_prefixed_new_file = "prefixed_new_file"
     share_new_content = "some content"
 
     share_directory = "directory"
@@ -212,11 +439,13 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         """
         self.server_process = None
         for d in [self.share_path,
+                  self.share_prefixed_directory,
                   self.share_unjailed_directory,
                   join(self.share_path, self.share_directory)]:
             if not exists(d):
                 mkdir(d)
         for f in [self.share_unjailed_file,
+                  join(self.share_prefixed_directory, self.share_prefixed_file),
                   join(self.share_path, self.share_file),
                   join(self.share_path, self.unicode_share_file)]:
             if not exists(f):
@@ -228,6 +457,8 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         """
         for f in [self.share_unjailed_file,
                   self.share_unjailed_new_file,
+                  join(self.share_prefixed_directory, self.share_prefixed_file),
+                  join(self.share_prefixed_directory, self.share_prefixed_new_file),
                   join(self.share_path, self.share_file),
                   join(self.share_path, self.unicode_share_file),
                   join(self.share_path, self.share_new_file)]:
@@ -235,6 +466,7 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
                 remove(f)
         for d in [self.share_unjailed_directory,
                   self.share_unjailed_new_directory,
+                  self.share_prefixed_directory,
                   join(self.share_path, self.share_directory),
                   join(self.share_path, self.share_new_directory),
                   self.share_path]:
@@ -259,6 +491,30 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         smbclient = SMBConnection(self.address, self.address, sess_port=int(self.port),
                                   preferredDialect=self.client_preferred_dialect)
         return smbclient
+
+    def set_smb1_path_mtime(self, client, tree_id, file_name, timestamp):
+        smb_client = client.getSMBServer()
+        flags2 = smb_client.get_flags()[1]
+        parameters = smb.SMBSetPathInformation_Parameters(flags=flags2)
+        parameters['InformationLevel'] = smb.SMB_SET_FILE_BASIC_INFO
+        parameters['Reserved'] = 0
+        if flags2 & smb.SMB.FLAGS2_UNICODE:
+            parameters['FileName'] = file_name.encode('utf-16le')
+        else:
+            parameters['FileName'] = file_name
+
+        file_info = smb.SMBSetFileBasicInfo()
+        file_info['CreationTime'] = 0
+        file_info['LastAccessTime'] = smb.POSIXtoFT(timestamp)
+        file_info['LastWriteTime'] = smb.POSIXtoFT(timestamp)
+        file_info['ChangeTime'] = 0
+        file_info['ExtFileAttributes'] = 0
+        file_info['Reserved'] = 0
+
+        smb_client.send_trans2(tree_id, smb.SMB.TRANS2_SET_PATH_INFORMATION, '\x00',
+                               parameters.getData(), file_info.getData())
+        response = smb_client.recvSMB()
+        response.isValidAnswer(smb.SMB.SMB_COM_TRANSACTION2)
 
     def start_smbserver(self, server):
         """Starts the SimpleSMBServer process.
@@ -382,7 +638,6 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
 
         client.close()
 
-    @unittest.skipIf(PY2, "Unicode filename expected failing in Python 2.x")
     def test_smbserver_list_path(self):
         """Test listing files in a shared folder.
         """
@@ -450,6 +705,13 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
             client.putFile(self.share_name, join("..", self.share_unjailed_new_file), local_file.read)
         self.assertFalse(exists(self.share_unjailed_new_file))
 
+        # A sibling whose name starts with the share name is outside the share.
+        local_file = StringIO(self.share_new_content)
+        prefixed_file = join(self.share_prefixed_directory, self.share_prefixed_new_file)
+        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+            client.putFile(self.share_name, join("..", prefixed_file), local_file.read)
+        self.assertFalse(exists(prefixed_file))
+
         client.close()
 
     def test_smbserver_get_file(self):
@@ -479,13 +741,19 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         local_file.seek(0)
         self.assertEqual(local_file.read(), b(""))
 
+        # A sibling whose name starts with the share name is outside the share.
+        local_file = BytesIO()
+        prefixed_file = join(self.share_prefixed_directory, self.share_prefixed_file)
+        with assertRaisesRegex(self, SessionError, "STATUS_OBJECT_PATH_SYNTAX_BAD"):
+            client.getFile(self.share_name, join("..", prefixed_file), local_file.write)
+        self.assertEqual(local_file.getvalue(), b(""))
+
         # Check unexistent get file
         with assertRaisesRegex(self, SessionError, "STATUS_NO_SUCH_FILE"):
             client.getFile(self.share_name, "unexistent", local_file.write)
 
         client.close()
 
-    @unittest.skipIf(PY2, "Unicode filename expected failing in Python 2.x")
     def test_smbserver_get_unicode_file(self):
         """Test reading unicode files from a shared folder.
         """
@@ -500,6 +768,34 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         self.assertEqual(local_file.read(), b(self.share_new_content))
 
         client.close()
+
+    def test_smbserver_set_path_information(self):
+        """Test SMB1 path metadata updates honor the share jail."""
+        server = self.get_smbserver()
+        self.start_smbserver(server)
+
+        client = self.get_smbclient()
+        try:
+            if client.getDialect() != SMB_DIALECT:
+                self.skipTest("TRANS2_SET_PATH_INFORMATION is an SMB1 operation")
+
+            client.login(self.username, self.password)
+            tree_id = client.connectTree(self.share_name)
+            timestamp = 946684800
+
+            self.set_smb1_path_mtime(client, tree_id, self.share_file, timestamp)
+            self.assertAlmostEqual(getmtime(join(self.share_path, self.share_file)), timestamp, delta=1)
+
+            prefixed_file = join(self.share_prefixed_directory, self.share_prefixed_file)
+            original_mtime = getmtime(prefixed_file)
+            with self.assertRaises(smb.SessionError) as context:
+                self.set_smb1_path_mtime(client, tree_id, join("..", prefixed_file), timestamp)
+            self.assertEqual(context.exception.get_error_code(), STATUS_OBJECT_PATH_SYNTAX_BAD)
+            self.assertEqual(getmtime(prefixed_file), original_mtime)
+
+            client.disconnectTree(tree_id)
+        finally:
+            client.close()
 
     def test_smbserver_delete_file(self):
         """Test deleting files from a shared folder.
@@ -634,6 +930,26 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
         # Now close the tree and client
         client.disconnectTree(tree_id)
         client.close()
+
+    def test_smbserver_open_existing_directory_with_write_access(self):
+        """Test opening an existing directory with write-capable SMB access."""
+        server = self.get_smbserver()
+        self.start_smbserver(server)
+
+        client = self.get_smbclient()
+        try:
+            client.login(self.username, self.password)
+            tree_id = client.connectTree(self.share_name)
+            directory_id = client.openFile(
+                tree_id, self.share_directory,
+                desiredAccess=smb2.FILE_READ_DATA | smb2.FILE_WRITE_DATA,
+                creationOption=smb2.FILE_DIRECTORY_FILE,
+                creationDisposition=smb2.FILE_OPEN,
+            )
+            client.closeFile(tree_id, directory_id)
+            client.disconnectTree(tree_id)
+        finally:
+            client.close()
 
     def test_smbserver_query_info_file(self):
         """Test query info on a file in a shared folder.
