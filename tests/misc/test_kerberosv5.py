@@ -1,8 +1,8 @@
 import datetime
 import socket
 import struct
-import threading
-import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from unittest import TestCase, mock
 
 from pyasn1.codec.der import decoder, encoder
@@ -121,98 +121,82 @@ class KerberosTGSEnctypeTests(TestCase):
 
 
 class SendReceiveTests(TestCase):
-    @staticmethod
-    def _serve(behaviour):
-        server = socket.socket()
-        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server.bind(('127.0.0.1', 0))
-        server.listen(1)
+    def _mock_exchange(self, chunks, **kwargs):
+        sock = mock.Mock(spec=socket.socket)
+        # Fail immediately if the receive loop retries after EOF.
+        sock.recv.side_effect = [*chunks, AssertionError('Unexpected extra recv()')]
+        self.addCleanup(sock.close.assert_called_once_with)
+        with mock.patch('impacket.krb5.kerberosv5.socket.socket', return_value=sock):
+            response = sendReceive(b'request', 'EXAMPLE.COM', '127.0.0.1', **kwargs)
+        return response, sock
 
-        def run():
-            try:
-                client, _ = server.accept()
-            except OSError:
-                return
-            client.recv(4096)
-            if behaviour == 'truncated_prefix':
-                pass
-            elif behaviour == 'truncated_body':
-                client.sendall(struct.pack('!i', 500) + b'\x00' * 10)
-            elif behaviour == 'negative_length':
-                client.sendall(struct.pack('!i', -1))
-            elif behaviour == 'silent':
-                time.sleep(5)
-            else:
-                client.sendall(struct.pack('!i', 8) + b'\x00' * 8)
-            client.close()
-
-        thread = threading.Thread(target=run)
-        thread.daemon = True
-        thread.start()
-        return server, server.getsockname()[1], thread
-
-    def _sendReceive(self, behaviour, timeout=None, replyTimeout=None):
-        server, port, _ = self._serve(behaviour)
-        try:
-            return sendReceive(b'\x00' * 32, 'EXAMPLE.COM', '127.0.0.1', port=port, timeout=timeout, replyTimeout=replyTimeout)
-        finally:
-            server.close()
-
-    def test_answer_is_returned(self):
-        self.assertEqual(self._sendReceive('answer'), b'\x00' * 8)
+    def test_fragmented_prefix_and_body_are_reassembled(self):
+        prefix = struct.pack('!i', 8)
+        response, sock = self._mock_exchange([prefix[:1], prefix[1:3], prefix[3:], b'abc', b'defgh'])
+        self.assertEqual(response, b'abcdefgh')
+        self.assertEqual(sock.recv.call_args_list, [mock.call(n) for n in (4, 3, 1, 8, 5)])
 
     def test_disconnect_before_length_prefix_is_reported(self):
-        with self.assertRaises(socket.error) as caught:
-            self._sendReceive('truncated_prefix')
-        self.assertIn('0 of 4 bytes', str(caught.exception))
+        with self.assertRaisesRegex(socket.error, '0 of 4 bytes'):
+            self._mock_exchange([b''])
+
+    def test_disconnect_inside_length_prefix_is_reported(self):
+        with self.assertRaisesRegex(socket.error, '2 of 4 bytes'):
+            self._mock_exchange([b'\x00\x00', b''])
 
     def test_disconnect_inside_body_is_reported(self):
-        # This used to spin forever on empty reads instead of failing.
-        with self.assertRaises(socket.error) as caught:
-            self._sendReceive('truncated_body')
-        self.assertIn('10 of 500 bytes', str(caught.exception))
+        with self.assertRaisesRegex(socket.error, '10 of 500 bytes'):
+            self._mock_exchange([struct.pack('!i', 500), b'\x00' * 10, b''])
 
     def test_non_positive_length_is_reported(self):
-        with self.assertRaises(socket.error) as caught:
-            self._sendReceive('negative_length')
-        self.assertIn('-1 byte answer', str(caught.exception))
+        for length in (0, -1):
+            with self.subTest(length=length):
+                with self.assertRaisesRegex(socket.error, 'announced a %d byte answer' % length):
+                    self._mock_exchange([struct.pack('!i', length)])
+
+    def test_connect_and_reply_timeouts_are_independent(self):
+        for options in ({}, {'timeout': 2}, {'replyTimeout': 7}, {'timeout': 2, 'replyTimeout': 7}):
+            with self.subTest(**options):
+                response, sock = self._mock_exchange([struct.pack('!i', 8), b'expected'], **options)
+                self.assertEqual(response, b'expected')
+                sock.assert_has_calls([
+                    mock.call.settimeout(options.get('timeout')),
+                    mock.call.connect(('127.0.0.1', 88)),
+                    mock.call.settimeout(options.get('replyTimeout')),
+                    mock.call.sendall(struct.pack('!i', 7) + b'request'),
+                    mock.call.recv(4),
+                    mock.call.recv(8),
+                ])
+
+    def test_reply_timeout_inside_body_is_propagated(self):
+        with self.assertRaises(socket.timeout):
+            self._mock_exchange([struct.pack('!i', 8), b'abc', socket.timeout()], replyTimeout=1)
+
+    @contextmanager
+    def _loopback_kdc(self, reply_timeout):
+        with ThreadPoolExecutor(max_workers=1) as pool, socket.socket() as server:
+            server.bind(('127.0.0.1', 0))
+            server.listen(1)
+            server.settimeout(3)
+            host, port = server.getsockname()
+            future = pool.submit(sendReceive, b'request', 'EXAMPLE.COM', host, port=port, replyTimeout=reply_timeout)
+            peer, _ = server.accept()
+            with peer, peer.makefile('rb') as stream:
+                peer.settimeout(3)
+                request = struct.pack('!i', 7) + b'request'
+                self.assertEqual(stream.read(len(request)), request)
+                yield peer, future
+                self.assertEqual(stream.read(1), b'')  # The client closed the connection.
+
+    def test_answer_is_returned_and_socket_is_closed(self):
+        with self._loopback_kdc(reply_timeout=2) as (peer, future):
+            peer.sendall(struct.pack('!i', 8) + b'expected')
+            self.assertEqual(future.result(timeout=3), b'expected')
 
     def test_reply_timeout_bounds_a_silent_kdc(self):
-        started = time.time()
-        with self.assertRaises(socket.timeout):
-            self._sendReceive('silent', replyTimeout=1)
-        self.assertLess(time.time() - started, 4)
-
-    def test_connect_timeout_does_not_bound_the_reply(self):
-        # A slow KDC answer must not be cut by the connection timeout: the silent server hangs up after 5s.
-        started = time.time()
-        with self.assertRaises(socket.error) as caught:
-            self._sendReceive('silent', timeout=1)
-        self.assertNotIsInstance(caught.exception, socket.timeout)
-        self.assertIn('0 of 4 bytes', str(caught.exception))
-        self.assertGreater(time.time() - started, 4)
-
-    def test_socket_is_closed_after_the_exchange(self):
-        server, port, thread = self._serve('answer')
-        opened = []
-        realSocket = socket.socket
-
-        def tracking(*args, **kwargs):
-            created = realSocket(*args, **kwargs)
-            opened.append(created)
-            return created
-
-        try:
-            # Tracks the accepted server side too, so wait for it before asserting.
-            with mock.patch('socket.socket', side_effect=tracking):
-                sendReceive(b'\x00' * 32, 'EXAMPLE.COM', '127.0.0.1', port=port)
-                thread.join(5)
-        finally:
-            server.close()
-
-        self.assertTrue(opened)
-        for created in opened:
-            self.assertEqual(created.fileno(), -1)
+        with self._loopback_kdc(reply_timeout=0.1) as (_, future):
+            # A timeout waiting for the worker must fail the test, even when socket.timeout aliases TimeoutError.
+            self.assertIsInstance(future.exception(timeout=3), socket.timeout)
 
 
 class KerberosType3Tests(TestCase):
