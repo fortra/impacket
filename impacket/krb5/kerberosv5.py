@@ -92,7 +92,8 @@ def recvExactly(s, n, targetHost, port):
     return data
 
 
-def sendReceive(data, host, kdcHost, port=88, timeout=None):
+def sendReceive(data, host, kdcHost, port=88, timeout=None, replyTimeout=None):
+    # timeout bounds only the connect, as in LDAP: a slow KDC answer must still complete unless replyTimeout is set.
     if kdcHost is None:
         targetHost = host
     else:
@@ -106,10 +107,10 @@ def sendReceive(data, host, kdcHost, port=88, timeout=None):
         s = socket.socket(af, socktype, proto)
         s.settimeout(timeout)
         s.connect(sa)
+        s.settimeout(replyTimeout)
     except socket.error as e:
         raise socket.error("Connection error (%s:%s)" % (targetHost, port), e)
 
-    # The timeout must stay armed past connect: a KDC can accept and then never answer.
     try:
         s.sendall(messageLen + data)
 

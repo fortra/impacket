@@ -147,10 +147,10 @@ class SendReceiveTests(TestCase):
         thread.start()
         return server, server.getsockname()[1], thread
 
-    def _sendReceive(self, behaviour, timeout=None):
+    def _sendReceive(self, behaviour, timeout=None, replyTimeout=None):
         server, port, _ = self._serve(behaviour)
         try:
-            return sendReceive(b'\x00' * 32, 'EXAMPLE.COM', '127.0.0.1', port=port, timeout=timeout)
+            return sendReceive(b'\x00' * 32, 'EXAMPLE.COM', '127.0.0.1', port=port, timeout=timeout, replyTimeout=replyTimeout)
         finally:
             server.close()
 
@@ -173,12 +173,20 @@ class SendReceiveTests(TestCase):
             self._sendReceive('negative_length')
         self.assertIn('-1 byte answer', str(caught.exception))
 
-    def test_timeout_covers_the_answer_not_just_the_connect(self):
-        # The timeout used to be cleared after connect, so a silent KDC blocked forever.
+    def test_reply_timeout_bounds_a_silent_kdc(self):
         started = time.time()
         with self.assertRaises(socket.timeout):
-            self._sendReceive('silent', timeout=1)
+            self._sendReceive('silent', replyTimeout=1)
         self.assertLess(time.time() - started, 4)
+
+    def test_connect_timeout_does_not_bound_the_reply(self):
+        # A slow KDC answer must not be cut by the connection timeout: the silent server hangs up after 5s.
+        started = time.time()
+        with self.assertRaises(socket.error) as caught:
+            self._sendReceive('silent', timeout=1)
+        self.assertNotIsInstance(caught.exception, socket.timeout)
+        self.assertIn('0 of 4 bytes', str(caught.exception))
+        self.assertGreater(time.time() - started, 4)
 
     def test_socket_is_closed_after_the_exchange(self):
         server, port, thread = self._serve('answer')
