@@ -719,13 +719,22 @@ def packValue(valueType, value):
 
     return retData
 
+def decodeNullTerminatedString(data):
+    # The value can hold unrelated bytes after the terminator, ignore them. The
+    # terminator itself is kept, as callers expect it.
+    for i in range(0, len(data) - 1, 2):
+        if data[i:i + 2] == b'\x00\x00':
+            data = data[:i + 2]
+            break
+    return data.decode('utf-16le')
+
 def unpackValue(valueType, value):
     if valueType == REG_DWORD:
         retData = unpack('<L', b''.join(value))[0]
     elif valueType == REG_DWORD_BIG_ENDIAN:
         retData = unpack('>L', b''.join(value))[0]
     elif valueType == REG_EXPAND_SZ:
-        retData = b''.join(value).decode('utf-16le')
+        retData = decodeNullTerminatedString(b''.join(value))
     elif valueType == REG_MULTI_SZ:
         retData = b''.join(value).decode('utf-16le')
     elif valueType == REG_QWORD:
@@ -733,7 +742,7 @@ def unpackValue(valueType, value):
     elif valueType == REG_QWORD_LITTLE_ENDIAN:
         retData = unpack('>Q', b''.join(value))[0]
     elif valueType == REG_SZ:
-        retData = b''.join(value).decode('utf-16le')
+        retData = decodeNullTerminatedString(b''.join(value))
     else:
         retData = b''.join(value)
 
