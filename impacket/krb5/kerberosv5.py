@@ -80,7 +80,20 @@ def getKerberosTGSRequestEnctypes(etypes=None):
     return normalizedEtypes
 
 
-def sendReceive(data, host, kdcHost, port=88, timeout=None):
+def recvExactly(s, n, targetHost, port):
+    # A peer that stops mid-answer returns empty reads forever, so report the disconnection instead of spinning.
+    data = b''
+    while len(data) < n:
+        chunk = s.recv(n - len(data))
+        if not chunk:
+            raise socket.error("Connection error (%s:%s)" % (targetHost, port),
+                               'KDC closed the connection after %d of %d bytes' % (len(data), n))
+        data += chunk
+    return data
+
+
+def sendReceive(data, host, kdcHost, port=88, timeout=None, replyTimeout=None):
+    # timeout bounds only the connect, as in LDAP: a slow KDC answer must still complete unless replyTimeout is set.
     if kdcHost is None:
         targetHost = host
     else:
@@ -94,17 +107,21 @@ def sendReceive(data, host, kdcHost, port=88, timeout=None):
         s = socket.socket(af, socktype, proto)
         s.settimeout(timeout)
         s.connect(sa)
-        s.settimeout(None)
+        s.settimeout(replyTimeout)
     except socket.error as e:
         raise socket.error("Connection error (%s:%s)" % (targetHost, port), e)
 
-    s.sendall(messageLen + data)
+    try:
+        s.sendall(messageLen + data)
 
-    recvDataLen = struct.unpack('!i', s.recv(4))[0]
+        recvDataLen = struct.unpack('!i', recvExactly(s, 4, targetHost, port))[0]
+        if recvDataLen <= 0:
+            raise socket.error("Connection error (%s:%s)" % (targetHost, port),
+                               'KDC announced a %d byte answer' % recvDataLen)
 
-    r = s.recv(recvDataLen)
-    while len(r) < recvDataLen:
-        r += s.recv(recvDataLen-len(r))
+        r = recvExactly(s, recvDataLen, targetHost, port)
+    finally:
+        s.close()
 
     try:
         krbError = KerberosError(packet = decoder.decode(r, asn1Spec = KRB_ERROR())[0])
