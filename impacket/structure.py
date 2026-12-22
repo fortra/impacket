@@ -12,7 +12,6 @@
 import re
 from struct import pack, unpack, calcsize
 
-import six
 from six import b
 from binascii import hexlify
 
@@ -95,7 +94,7 @@ class Structure:
         self.fields    = {}
         self.rawData   = data
 
-        self.b = lambda x: six.ensure_binary(x, encoding=self.ENCODING)
+        self.b = lambda x: x.encode(encoding=self.ENCODING)
 
         if data is not None:
             self.fromString(data)
