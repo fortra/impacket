@@ -121,9 +121,13 @@ If the value contains no realm, then default_realm will be used."""
         if isinstance (other, str):
             other = Principal (other)
 
-        return (self.type == constants.PrincipalNameType.NT_UNKNOWN.value or
-                other.type == constants.PrincipalNameType.NT_UNKNOWN.value or
-                self.type == other.type) and all (map (lambda a, b: a == b, self.components, other.components)) and \
+        # The default type is the enum member, while explicit types are ints
+        self_type = getattr(self.type, 'value', self.type)
+        other_type = getattr(other.type, 'value', other.type)
+
+        return (self_type == constants.PrincipalNameType.NT_UNKNOWN.value or
+                other_type == constants.PrincipalNameType.NT_UNKNOWN.value or
+                self_type == other_type) and list(self.components) == list(other.components) and \
                self.realm == other.realm
 
     def __str__(self):
