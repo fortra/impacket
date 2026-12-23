@@ -74,6 +74,7 @@ class MimikatzShell(cmd.Cmd):
         pass
 
     def precmd(self,line):
+        logger.print_timestamp(line, self.stdout)
         # switch to unicode
         #return line.encode('utf-8')
         return line
@@ -118,7 +119,7 @@ def main():
     parser.add_argument('target', action='store', help='[[domain/]username[:password]@]<targetName or address>')
     parser.add_argument('-file', type=argparse.FileType('r'), help='input file with commands to execute in the mini shell')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
-    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
+    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output and executed command')
 
     group = parser.add_argument_group('authentication')
 
@@ -223,11 +224,12 @@ def main():
         if options.file is not None:
             logging.info("Executing commands from %s" % options.file.name)
             for line in options.file.readlines():
-                if line[0] != '#':
-                    print("# %s" % line, end=' ')
-                    shell.onecmd(line)
+                line = line.rstrip('\r\n')
+                if line[:1] != '#':
+                    print("# %s" % line)
+                    shell.onecmd(shell.precmd(line))
                 else:
-                    print(line, end=' ')
+                    print(line)
         else:
             shell.cmdloop()
     except Exception as e:

@@ -28,6 +28,7 @@ from ldap3.utils.conv import escape_filter_chars
 from six import PY2
 import shlex
 from impacket import LOG
+from impacket.examples import logger
 from ldap3.protocol.microsoft import security_descriptor_control
 from impacket.ldap.ldaptypes import ACCESS_ALLOWED_OBJECT_ACE, ACCESS_MASK, ACCESS_ALLOWED_ACE, ACE, OBJECTTYPE_GUID_MAP
 from impacket.ldap import ldaptypes
@@ -63,6 +64,10 @@ class LdapShell(cmd.Cmd):
 
     def emptyline(self):
         pass
+
+    def precmd(self, line):
+        logger.print_timestamp(line, self.stdout)
+        return line
 
     def onecmd(self, s):
         ret_val = False

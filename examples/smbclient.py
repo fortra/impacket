@@ -36,7 +36,7 @@ def main():
     parser.add_argument('-inputfile', type=argparse.FileType('r'), help='input file with commands to execute in the mini shell')
     parser.add_argument('-outputfile', action='store', help='Output file to log smbclient actions in')
     parser.add_argument('-debug', action='store_true', help='Turn DEBUG output ON')
-    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output')
+    parser.add_argument('-ts', action='store_true', help='Adds timestamp to every logging output and executed command')
 
     group = parser.add_argument_group('authentication')
 
@@ -112,11 +112,12 @@ def main():
         if options.inputfile is not None:
             logging.info("Executing commands from %s" % options.inputfile.name)
             for line in options.inputfile.readlines():
-                if line[0] != '#':
-                    print("# %s" % line, end=' ')
-                    shell.onecmd(line)
+                line = line.rstrip('\r\n')
+                if line[:1] != '#':
+                    print("# %s" % line)
+                    shell.onecmd(shell.precmd(line))
                 else:
-                    print(line, end=' ')
+                    print(line)
         else:
             shell.cmdloop()
 

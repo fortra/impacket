@@ -28,6 +28,8 @@ import hashlib
 import base64
 import shlex
 
+from impacket.examples import logger
+
 class SQLSHELL(cmd.Cmd):
     def __init__(self, SQL, show_queries=False, tcpShell=None):
         if tcpShell is not None:
@@ -83,6 +85,10 @@ class SQLSHELL(cmd.Cmd):
     show_query                 - show query
     mask_query                 - mask query
     """)
+
+    def precmd(self, line):
+        logger.print_timestamp(line, self.stdout)
+        return line
 
     def postcmd(self, stop, line):
         self.set_prompt()
