@@ -272,5 +272,181 @@ class Test_AAA(_StructureTest, unittest.TestCase):
     hexData = '02030457 a0a1a2a3 a4a5a6a7 a8a90506 0708'
 
 
+
+class Test_StructureCachingAndEdgeCases(unittest.TestCase):
+    def test_constant_and_dynamic_defaults(self):
+        class DefaultsStruct(Structure):
+            structure = (
+                ('pos_int', '<H=42'),
+                ('neg_int', '<h=-7'),
+                ('hex_int', '<L=0xdeadbeef'),
+                ('bytes_def', '4s=b"ABCD"'),
+                ('str_def', 'z="hello"'),
+                ('payload', ':'),
+                ('dyn_len', '<H=len(payload) + 1'),
+                ('dyn_ref', '<L=pos_int * 2'),
+            )
+
+        inst = DefaultsStruct()
+        inst['payload'] = b'xyz'
+        inst['pos_int'] = 10
+        raw = inst.getData()
+
+        expected = b''.join([
+            b'\x0a\x00',
+            b'\xf9\xff',
+            b'\xef\xbe\xad\xde',
+            b'ABCD',
+            b'hello\x00',
+            b'xyz',
+            b'\x04\x00',
+            b'\x14\x00\x00\x00',
+        ])
+        self.assertEqual(raw, expected)
+
+        # Explicitly overriding a constant default must take precedence
+        inst2 = DefaultsStruct()
+        inst2['pos_int'] = 1
+        inst2['neg_int'] = 2
+        inst2['hex_int'] = 3
+        inst2['bytes_def'] = b'WXYZ'
+        inst2['str_def'] = 'hi'
+        inst2['payload'] = b'a'
+        inst2['dyn_len'] = 99
+        inst2['dyn_ref'] = 100
+        raw2 = inst2.getData()
+        self.assertEqual(raw2[:8], b'\x01\x00\x02\x00\x03\x00\x00\x00')
+        self.assertIn(b'WXYZhi\x00a', raw2)
+        self.assertTrue(raw2.endswith(b'\x63\x00\x64\x00\x00\x00'))
+
+    def test_mutable_default_not_shared(self):
+        from impacket.structure import _parse_fmt_pack
+
+        # Mutable literals must not be cached as shared constant values
+        parsed_list = _parse_fmt_pack('B*B=[1, 2]')
+        self.assertEqual(parsed_list[0], '=')
+        self.assertFalse(parsed_list[2])
+
+        class MutableDefaultStruct(Structure):
+            structure = (
+                ('arr', 'B*B=[1, 2]'),
+            )
+
+        a = MutableDefaultStruct()
+        b_inst = MutableDefaultStruct()
+        self.assertEqual(a.getData(), b'\x02\x01\x02')
+        self.assertEqual(b_inst.getData(), b'\x02\x01\x02')
+
+        # Unpacking produces independent list instances
+        u1 = MutableDefaultStruct(b'\x02\x01\x02')
+        u2 = MutableDefaultStruct(b'\x02\x01\x02')
+        u1['arr'].append(3)
+        self.assertEqual(u2['arr'], [1, 2])
+
+    def test_mutable_list_structure_and_commonHdr_fallback(self):
+        class DynamicListStruct(Structure):
+            commonHdr = [
+                ('hdr_len', '<H-body'),
+            ]
+            structure = [
+                ('opt_ptr', '<L&opt'),
+                ('body', ':'),
+                ('opt', '<H'),
+            ]
+
+        inst = DynamicListStruct()
+        self.assertEqual(inst.formatForField('hdr_len'), '<H-body')
+        self.assertEqual(inst.findLengthFieldFor('body'), 'hdr_len')
+        self.assertEqual(inst.findAddressFieldFor('opt'), 'opt_ptr')
+        self.assertIsNone(inst.findAddressFieldFor('body'))
+
+        inst['body'] = b'hello'
+        inst['opt'] = 0x1234
+        raw = inst.getData()
+        parsed = DynamicListStruct(raw)
+        self.assertEqual(parsed['hdr_len'], 5)
+        self.assertEqual(parsed['body'], b'hello')
+        self.assertEqual(parsed['opt'], 0x1234)
+
+        # Mutating the list structure dynamically must be reflected immediately
+        inst2 = DynamicListStruct()
+        inst2.structure = list(DynamicListStruct.structure) + [('extra', '<B=7')]
+        self.assertEqual(inst2.formatForField('extra'), '<B=7')
+        inst2['body'] = b'ab'
+        raw2 = inst2.getData()
+        self.assertTrue(raw2.endswith(b'\x07'))
+
+    def test_unhashable_tuple_descriptor_fallback(self):
+        class UnhashableTupleStruct(Structure):
+            commonHdr = ()
+            structure = (
+                ['a', '<H=5'],
+                ['b', '<B=9'],
+            )
+
+        inst = UnhashableTupleStruct()
+        self.assertEqual(inst.formatForField('a'), '<H=5')
+        self.assertEqual(inst.getData(), b'\x05\x00\x09')
+        parsed = UnhashableTupleStruct(b'\x05\x00\x09')
+        self.assertEqual(parsed['a'], 5)
+        self.assertEqual(parsed['b'], 9)
+
+    def test_specifiers_encoding_alignment_and_roundtrip(self):
+        class MixedStruct(Structure):
+            ENCODING = 'utf-8'
+            alignment = 4
+            commonHdr = (
+                ('magic', "'HDR"),
+                ('blob_len', '<H-blob'),
+            )
+            structure = (
+                ('opt_ptr', '<L&opt_val'),
+                ('blob', ':'),
+                ('cstr', 'z'),
+                ('ustr', 'u'),
+                ('wstr', 'w'),
+                ('opt_val', '<H'),
+            )
+
+        inst = MixedStruct()
+        self.assertEqual(inst.b('caf\xe9'), 'caf\xe9'.encode('utf-8'))
+        self.assertEqual(inst.findAddressFieldFor('opt_val'), 'opt_ptr')
+        self.assertEqual(inst.findLengthFieldFor('blob'), 'blob_len')
+        self.assertEqual(inst.formatForField('wstr'), 'w')
+        with self.assertRaises(Exception):
+            inst.formatForField('nonexistent')
+
+        inst['blob'] = b'\xde\xad\xbe'
+        inst['cstr'] = 'abc'
+        inst['ustr'] = 'hi'.encode('utf-16-le')
+        inst['wstr'] = 'ok'.encode('utf-16-le')
+        inst['opt_val'] = 0x4242
+
+        raw = inst.getData()
+        self.assertEqual(len(raw) % 4, 0)
+
+        # Round-trip parity
+        rt = MixedStruct(raw)
+        self.assertEqual(rt['magic'], 'HDR')
+        self.assertEqual(rt['blob_len'], 3)
+        self.assertEqual(rt['blob'], b'\xde\xad\xbe')
+        self.assertEqual(rt['cstr'], 'abc')
+        self.assertEqual(rt['ustr'], 'hi'.encode('utf-16-le'))
+        self.assertEqual(rt['wstr'], 'ok'.encode('utf-16-le'))
+        self.assertEqual(rt['opt_val'], 0x4242)
+        self.assertEqual(rt.getData(), raw)
+
+        # Optional field omitted (opt_val not set -> opt_ptr == 0)
+        sparse = MixedStruct()
+        sparse['blob'] = b'x'
+        sparse['cstr'] = 'a'
+        sparse['ustr'] = 'b'.encode('utf-16-le')
+        sparse['wstr'] = 'c'.encode('utf-16-le')
+        raw_sparse = sparse.getData()
+        rt_sparse = MixedStruct(raw_sparse)
+        self.assertEqual(rt_sparse['opt_ptr'], 0)
+        self.assertIsNone(rt_sparse['opt_val'])
+        self.assertEqual(rt_sparse.getData(), raw_sparse)
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
