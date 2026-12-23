@@ -18,15 +18,113 @@
 #   [X] Unions and rest of the structured types
 #   [ ] Documentation for this library, especially the support for Arrays
 #
+import ast
 import random
-import inspect
-from struct import pack, unpack_from, calcsize
+from struct import Struct, pack, unpack_from, calcsize
 from six import with_metaclass
 from binascii import hexlify
 
 from impacket import LOG
 from impacket.dcerpc.v5.enum import Enum
 from impacket.uuid import uuidtup_to_bin
+
+# Bounded module-level caches for NDR format parsing, alignment, and defaults.
+_MAX_CACHE_SIZE = 4096
+_IMMUTABLE_TYPES = (int, float, bytes, str, bool, type(None))
+_SENTINEL_DYNAMIC = object()
+_SINGLE_PRIMITIVE_CODES = frozenset('cbB?hHiIlLqQfd')
+_ENDIAN_PREFIXES = frozenset('@=<>!')
+
+_STRUCT_CACHE = {}
+_ALIGN_CACHE = {}
+_DEFAULT_CACHE = {}
+_EXPR_CACHE = {}
+
+
+def _is_immutable(value):
+    if isinstance(value, _IMMUTABLE_TYPES):
+        return True
+    if isinstance(value, tuple):
+        return all(_is_immutable(item) for item in value)
+    return False
+
+
+def _get_struct(fmt):
+    compiled = _STRUCT_CACHE.get(fmt)
+    if compiled is None:
+        compiled = Struct(fmt)
+        if len(_STRUCT_CACHE) >= _MAX_CACHE_SIZE:
+            _STRUCT_CACHE.clear()
+        _STRUCT_CACHE[fmt] = compiled
+    return compiled
+
+
+def _get_field_alignment(fieldType):
+    alignment = _ALIGN_CACHE.get(fieldType)
+    if alignment is None:
+        try:
+            alignment = calcsize(fieldType.split('=')[0])
+        except Exception:
+            alignment = 0
+        if len(_ALIGN_CACHE) >= _MAX_CACHE_SIZE:
+            _ALIGN_CACHE.clear()
+        _ALIGN_CACHE[fieldType] = alignment
+    return alignment
+
+
+def _compile_expr(expr):
+    code = _EXPR_CACHE.get(expr)
+    if code is None:
+        code = compile(expr, '<ndr>', 'eval')
+        if len(_EXPR_CACHE) >= _MAX_CACHE_SIZE:
+            _EXPR_CACHE.clear()
+        _EXPR_CACHE[expr] = code
+    return code
+
+
+def _resolve_default(fieldType):
+    """Return (has_default, value_or_sentinel, compiled_code) for a field format.
+
+    Constant immutable literals (int, float, bytes, str, bool, None, or tuples
+    thereof) are parsed once with ast.literal_eval() and cached. Mutable
+    literals (e.g. [], {}) and dynamic expressions are never shared across
+    instances; their compiled code object is cached for fresh evaluation.
+    """
+    cached = _DEFAULT_CACHE.get(fieldType)
+    if cached is not None:
+        return cached
+
+    parts = fieldType.split('=')
+    if len(parts) != 2:
+        entry = (False, None, None)
+    else:
+        expr = parts[1]
+        try:
+            val = ast.literal_eval(expr)
+            if _is_immutable(val):
+                entry = (True, val, None)
+            else:
+                entry = (True, _SENTINEL_DYNAMIC, _compile_expr(expr))
+        except Exception:
+            try:
+                entry = (True, _SENTINEL_DYNAMIC, _compile_expr(expr))
+            except Exception:
+                entry = (True, None, None)
+
+    if len(_DEFAULT_CACHE) >= _MAX_CACHE_SIZE:
+        _DEFAULT_CACHE.clear()
+    _DEFAULT_CACHE[fieldType] = entry
+    return entry
+
+
+def _is_single_primitive_fmt(fmt):
+    n = len(fmt)
+    if n == 1:
+        return fmt in _SINGLE_PRIMITIVE_CODES
+    if n == 2:
+        return fmt[0] in _ENDIAN_PREFIXES and fmt[1] in _SINGLE_PRIMITIVE_CODES
+    return False
+
 
 # Something important to have in mind:
 # Diagrams do not depict the specified alignment gaps, which can appear in the octet stream
@@ -60,18 +158,25 @@ class NDR(object):
             if hasattr(self, 'align64'):
                 self.align = self.align64
 
-        for fieldName, fieldTypeOrClass in self.commonHdr+self.structure+self.referent:
-            if self.isNDR(fieldTypeOrClass):
-               self.fields[fieldName] = fieldTypeOrClass(isNDR64 = self._isNDR64)
+        isNDR = self.isNDR
+        fields = self.fields
+        for fieldName, fieldTypeOrClass in self.commonHdr + self.structure + self.referent:
+            if isNDR(fieldTypeOrClass):
+                fields[fieldName] = fieldTypeOrClass(isNDR64=isNDR64)
             elif fieldTypeOrClass == ':':
-               self.fields[fieldName] = b''
-            elif len(fieldTypeOrClass.split('=')) == 2: 
-               try:
-                   self.fields[fieldName] = eval(fieldTypeOrClass.split('=')[1])
-               except:
-                   self.fields[fieldName] = None
+                fields[fieldName] = b''
             else:
-               self.fields[fieldName] = []
+                has_default, val, code = _resolve_default(fieldTypeOrClass)
+                if has_default:
+                    if val is _SENTINEL_DYNAMIC:
+                        try:
+                            fields[fieldName] = eval(code)
+                        except Exception:
+                            fields[fieldName] = None
+                    else:
+                        fields[fieldName] = val
+                else:
+                    fields[fieldName] = []
 
         if data is not None:
             self.fromString(data)
@@ -153,11 +258,7 @@ class NDR(object):
 
     @staticmethod
     def isNDR(field):
-        if inspect.isclass(field):
-            myClass = field
-            if issubclass(myClass, NDR):
-                return True
-        return False
+        return isinstance(field, type) and issubclass(field, NDR)
 
     def dumpRaw(self, msg = None, indent = 0):
         if msg is None:
@@ -202,20 +303,16 @@ class NDR(object):
 
     @staticmethod
     def calculatePad(fieldType, soFar):
-        if isinstance(fieldType, str):
-            try:
-                alignment = calcsize(fieldType.split('=')[0])
-            except:
-                alignment = 0
+        if type(fieldType) is str or isinstance(fieldType, str):
+            alignment = _ALIGN_CACHE.get(fieldType)
+            if alignment is None:
+                alignment = _get_field_alignment(fieldType)
         else:
             alignment = 0
 
-        if alignment > 0:
-            pad = (alignment - (soFar % alignment)) % alignment
-        else:
-            pad = 0
-
-        return pad
+        if alignment > 1:
+            return (alignment - (soFar % alignment)) % alignment
+        return 0
 
     def getData(self, soFar = 0):
         data = b''
@@ -278,12 +375,15 @@ class NDR(object):
             return b''
 
         # code specifier
-        two = fieldTypeOrClass.split('=')
-        if len(two) >= 2:
+        if '=' in fieldTypeOrClass:
+            two = fieldTypeOrClass.split('=')
+            if data is None and two[0][:1] != '_':
+                self.fields[fieldName] = eval(_compile_expr(two[1]), {}, self.fields)
+                return self.pack(fieldName, two[0], soFar)
             try:
                 return self.pack(fieldName, two[0], soFar)
-            except:
-                self.fields[fieldName] = eval(two[1], {}, self.fields)
+            except Exception:
+                self.fields[fieldName] = eval(_compile_expr(two[1]), {}, self.fields)
                 return self.pack(fieldName, two[0], soFar)
 
         if data is None:
@@ -296,16 +396,15 @@ class NDR(object):
             return data
 
         # struct like specifier
-        return pack(fieldTypeOrClass, data)
+        return _get_struct(fieldTypeOrClass).pack(data)
 
     def unpack(self, fieldName, fieldTypeOrClass, data, offset=0):
         if isinstance(self.fields[fieldName], NDR):
             return self.fields[fieldName].fromString(data, offset)
 
         # code specifier
-        two = fieldTypeOrClass.split('=')
-        if len(two) >= 2:
-            return self.unpack(fieldName, two[0], data, offset)
+        if '=' in fieldTypeOrClass:
+            return self.unpack(fieldName, fieldTypeOrClass.split('=')[0], data, offset)
 
         # literal specifier
         if fieldTypeOrClass == ':':
@@ -313,38 +412,37 @@ class NDR(object):
                 return self.fields[fieldName].fromString(data, offset)
             else:
                 dataLen = self.getDataLen(data, offset)
-                self.fields[fieldName] =  data[offset:offset+dataLen]
+                self.fields[fieldName] = data[offset:offset + dataLen]
                 return dataLen
 
         # struct like specifier
-        self.fields[fieldName] = unpack_from(fieldTypeOrClass, data, offset)[0]
+        compiled = _get_struct(fieldTypeOrClass)
+        self.fields[fieldName] = compiled.unpack_from(data, offset)[0]
 
-        return calcsize(fieldTypeOrClass)
+        return compiled.size
 
     def calcPackSize(self, fieldTypeOrClass, data):
         if isinstance(fieldTypeOrClass, str) is False:
             return len(data)
 
         # code specifier
-        two = fieldTypeOrClass.split('=')
-        if len(two) >= 2:
-            return self.calcPackSize(two[0], data)
+        if '=' in fieldTypeOrClass:
+            return self.calcPackSize(fieldTypeOrClass.split('=')[0], data)
 
         # literal specifier
         if fieldTypeOrClass[:1] == ':':
             return len(data)
 
         # struct like specifier
-        return calcsize(fieldTypeOrClass)
+        return _get_struct(fieldTypeOrClass).size
 
     def calcUnPackSize(self, fieldTypeOrClass, data, offset=0):
         if isinstance(fieldTypeOrClass, str) is False:
             return len(data) - offset
 
         # code specifier
-        two = fieldTypeOrClass.split('=')
-        if len(two) >= 2:
-            return self.calcUnPackSize(two[0], data, offset)
+        if '=' in fieldTypeOrClass:
+            return self.calcUnPackSize(fieldTypeOrClass.split('=')[0], data, offset)
 
         # array specifier
         two = fieldTypeOrClass.split('*')
@@ -356,7 +454,7 @@ class NDR(object):
             return len(data) - offset
 
         # struct like specifier
-        return calcsize(fieldTypeOrClass)
+        return _get_struct(fieldTypeOrClass).size
 
 # NDR Primitives
 class NDRSMALL(NDR):
@@ -477,19 +575,11 @@ class NDRENUM(with_metaclass(EnumType, NDR)):
 class NDRCONSTRUCTEDTYPE(NDR):
     @staticmethod
     def isPointer(field):
-        if inspect.isclass(field):
-            myClass = field
-            if issubclass(myClass, NDRPOINTER):
-                return True
-        return False
+        return isinstance(field, type) and issubclass(field, NDRPOINTER)
 
     @staticmethod
     def isUnion(field):
-        if inspect.isclass(field):
-            myClass = field
-            if issubclass(myClass, NDRUNION):
-                return True
-        return False
+        return isinstance(field, type) and issubclass(field, NDRUNION)
 
     def getDataReferents(self, soFar = 0):
         data = b''
@@ -744,40 +834,91 @@ class NDRArray(NDRCONSTRUCTEDTYPE):
         # array specifier
         two = fieldTypeOrClass.split('*')
         if len(two) == 2:
-            answer = b''
+            items = self.fields[fieldName]
             if self.isNDR(self.item):
-                item = ':'
-                dataClass = self.item
-                self.fields['_tmpItem'] = dataClass(isNDR64=self._isNDR64)
+                parts = []
+                cur_len = 0
+                calc_pad = self.calculatePad
+                item_type = self.item
+                for each in items:
+                    pad = calc_pad(item_type, cur_len + soFar)
+                    if pad > 0:
+                        parts.append(b'\xdd' * pad)
+                        cur_len += pad
+                    chunk = each.getData(cur_len + soFar)
+                    parts.append(chunk)
+                    cur_len += len(chunk)
+
+                for each in items:
+                    if isinstance(each, NDRCONSTRUCTEDTYPE):
+                        chunk = each.getDataReferents(cur_len + soFar)
+                        if chunk:
+                            parts.append(chunk)
+                            cur_len += len(chunk)
+                        chunk = each.getDataReferent(cur_len + soFar)
+                        if chunk:
+                            parts.append(chunk)
+                            cur_len += len(chunk)
+
+                answer = b''.join(parts)
             else:
                 item = self.item
-                dataClass = None
-                self.fields['_tmpItem'] = item
-
-            for each in (self.fields[fieldName]):
-                pad = self.calculatePad(self.item, len(answer)+soFar)
-                if pad > 0:
-                    answer += b'\xdd' * pad
-                if dataClass is None:
-                    if item == 'c' and isinstance(each, int):
-                        # Special case when dealing with PY3, here we have an integer we need to convert
-                        each = bytes([each])
-                    answer += pack(item, each)
+                if not items:
+                    answer = b''
+                elif item == 'c':
+                    # Alignment of 'c' is 1, so no padding is ever needed.
+                    if isinstance(items, bytes):
+                        answer = items
+                    elif isinstance(items, bytearray):
+                        answer = bytes(items)
+                    elif isinstance(items, list):
+                        if all(type(each) is bytes and len(each) == 1 for each in items):
+                            answer = b''.join(items)
+                        elif all(type(each) is int for each in items):
+                            answer = bytes(items)
+                        else:
+                            item_struct = _get_struct(item)
+                            pack_one = item_struct.pack
+                            answer = b''.join(
+                                pack_one(bytes([each]) if isinstance(each, int) else each)
+                                for each in items
+                            )
+                    else:
+                        item_struct = _get_struct(item)
+                        pack_one = item_struct.pack
+                        answer = b''.join(
+                            pack_one(bytes([each]) if isinstance(each, int) else each)
+                            for each in items
+                        )
                 else:
-                    answer += each.getData(len(answer)+soFar)
+                    item_struct = _get_struct(item)
+                    pack_one = item_struct.pack
+                    parts = []
+                    if item_struct.size == _get_field_alignment(item):
+                        # After the initial alignment pad, every element advances
+                        # the offset by its own alignment, so no further pads occur.
+                        pad = self.calculatePad(item, soFar)
+                        if pad > 0:
+                            parts.append(b'\xdd' * pad)
+                        parts.extend(pack_one(each) for each in items)
+                    else:
+                        cur_len = 0
+                        calc_pad = self.calculatePad
+                        for each in items:
+                            pad = calc_pad(item, cur_len + soFar)
+                            if pad > 0:
+                                parts.append(b'\xdd' * pad)
+                                cur_len += pad
+                            chunk = pack_one(each)
+                            parts.append(chunk)
+                            cur_len += len(chunk)
+                    answer = b''.join(parts)
 
-            if dataClass is not None:
-                for each in self.fields[fieldName]:
-                    if isinstance(each, NDRCONSTRUCTEDTYPE):
-                        answer += each.getDataReferents(len(answer)+soFar)
-                        answer += each.getDataReferent(len(answer)+soFar)
-
-            del(self.fields['_tmpItem'])
-            if isinstance(self, NDRUniConformantArray) or isinstance(self, NDRUniConformantVaryingArray):
+            if isinstance(self, (NDRUniConformantArray, NDRUniConformantVaryingArray)):
                 # First field points to a field with the amount of items
-                self.setArraySize(len(self.fields[fieldName]))
+                self.setArraySize(len(items))
             else:
-                self.fields[two[1]] = len(self.fields[fieldName])
+                self.fields[two[1]] = len(items)
 
             return answer
         else:
@@ -818,45 +959,73 @@ class NDRArray(NDRCONSTRUCTEDTYPE):
             else:
                 numItems = self[two[1]]
 
+            remaining = len(data) - offset
             # The item type is determined by self.item
             if self.isNDR(self.item):
-                item = ':'
                 dataClassOrCode = self.item
-                self.fields['_tmpItem'] = dataClassOrCode(isNDR64=self._isNDR64)
-            else:
-                item = self.item
-                dataClassOrCode = None
-                self.fields['_tmpItem'] = item
-
-            nsofar = 0
-            while numItems and soFarItems < len(data) - offset:
-                pad = self.calculatePad(self.item, soFarItems+offset)
-                if pad > 0:
-                    soFarItems +=pad
-                if dataClassOrCode is None:
-                    nsofar = soFarItems + calcsize(item)
-                    answer.append(unpack_from(item, data, offset+soFarItems)[0])
-                else:
-                    itemn = dataClassOrCode(isNDR64=self._isNDR64)
-                    size = itemn.fromString(data, offset+soFarItems)
+                isNDR64 = self._isNDR64
+                calc_pad = self.calculatePad
+                nsofar = 0
+                while numItems and soFarItems < remaining:
+                    pad = calc_pad(dataClassOrCode, soFarItems + offset)
+                    if pad > 0:
+                        soFarItems += pad
+                    itemn = dataClassOrCode(isNDR64=isNDR64)
+                    size = itemn.fromString(data, offset + soFarItems)
                     answer.append(itemn)
                     nsofar += size + pad
-                numItems -= 1
-                soFarItems = nsofar
+                    numItems -= 1
+                    soFarItems = nsofar
 
-            if dataClassOrCode is not None and isinstance(dataClassOrCode(), NDRCONSTRUCTEDTYPE):
-                # We gotta go over again, asking for the referents
-                answer2 = []
-                for itemn in answer:
-                    size = itemn.fromStringReferents(data, soFarItems+offset)
-                    soFarItems += size
-                    size = itemn.fromStringReferent(data, soFarItems+offset)
-                    soFarItems += size
-                    answer2.append(itemn)
-                answer = answer2
-                del answer2
-
-            del(self.fields['_tmpItem'])
+                if issubclass(dataClassOrCode, NDRCONSTRUCTEDTYPE):
+                    # We gotta go over again, asking for the referents
+                    for itemn in answer:
+                        size = itemn.fromStringReferents(data, soFarItems + offset)
+                        soFarItems += size
+                        size = itemn.fromStringReferent(data, soFarItems + offset)
+                        soFarItems += size
+            else:
+                item = self.item
+                if numItems > 0 and remaining > 0:
+                    item_struct = _get_struct(item)
+                    item_size = item_struct.size
+                    if _is_single_primitive_fmt(item) and item_size == _get_field_alignment(item):
+                        pad = self.calculatePad(item, offset)
+                        avail = remaining - pad
+                        if item == 'c':
+                            count = min(numItems, avail)
+                            if count > 0:
+                                soFarItems = pad + count
+                                answer = list(unpack_from('%dc' % count, data, offset + pad))
+                        elif avail >= numItems * item_size:
+                            bulk_fmt = (
+                                ('%s%d%s' % (item[0], numItems, item[1]))
+                                if len(item) == 2
+                                else ('%d%s' % (numItems, item))
+                            )
+                            answer = list(unpack_from(bulk_fmt, data, offset + pad))
+                            soFarItems = pad + numItems * item_size
+                        else:
+                            # Truncated buffer: preserve exact element-by-element behavior
+                            unpack_one = item_struct.unpack_from
+                            calc_pad = self.calculatePad
+                            while numItems and soFarItems < remaining:
+                                pad = calc_pad(item, soFarItems + offset)
+                                if pad > 0:
+                                    soFarItems += pad
+                                answer.append(unpack_one(data, offset + soFarItems)[0])
+                                soFarItems += item_size
+                                numItems -= 1
+                    else:
+                        unpack_one = item_struct.unpack_from
+                        calc_pad = self.calculatePad
+                        while numItems and soFarItems < remaining:
+                            pad = calc_pad(item, soFarItems + offset)
+                            if pad > 0:
+                                soFarItems += pad
+                            answer.append(unpack_one(data, offset + soFarItems)[0])
+                            soFarItems += item_size
+                            numItems -= 1
 
             self.fields[fieldName] = answer
             return soFarItems + offset - offset0
@@ -1230,23 +1399,30 @@ class NDRUNION(NDRCONSTRUCTEDTYPE):
             if hasattr(self, 'align64'):
                 self.align = self.align64
 
-        for fieldName, fieldTypeOrClass in self.commonHdr+self.structure+self.referent:
-            if self.isNDR(fieldTypeOrClass):
-               if self.isPointer(fieldTypeOrClass):
-                   self.fields[fieldName] = fieldTypeOrClass(isNDR64 = self._isNDR64, topLevel = topLevel)
-               elif self.isUnion(fieldTypeOrClass):
-                   self.fields[fieldName] = fieldTypeOrClass(isNDR64 = self._isNDR64, topLevel = topLevel)
-               else:
-                   self.fields[fieldName] = fieldTypeOrClass(isNDR64 = self._isNDR64)
+        isNDR = self.isNDR
+        isPointer = self.isPointer
+        isUnion = self.isUnion
+        fields = self.fields
+        for fieldName, fieldTypeOrClass in self.commonHdr + self.structure + self.referent:
+            if isNDR(fieldTypeOrClass):
+                if isPointer(fieldTypeOrClass) or isUnion(fieldTypeOrClass):
+                    fields[fieldName] = fieldTypeOrClass(isNDR64=isNDR64, topLevel=topLevel)
+                else:
+                    fields[fieldName] = fieldTypeOrClass(isNDR64=isNDR64)
             elif fieldTypeOrClass == ':':
-               self.fields[fieldName] = None
-            elif len(fieldTypeOrClass.split('=')) == 2: 
-               try:
-                   self.fields[fieldName] = eval(fieldTypeOrClass.split('=')[1])
-               except:
-                   self.fields[fieldName] = None
+                fields[fieldName] = None
             else:
-               self.fields[fieldName] = 0
+                has_default, val, code = _resolve_default(fieldTypeOrClass)
+                if has_default:
+                    if val is _SENTINEL_DYNAMIC:
+                        try:
+                            fields[fieldName] = eval(code)
+                        except Exception:
+                            fields[fieldName] = None
+                    else:
+                        fields[fieldName] = val
+                else:
+                    fields[fieldName] = 0
 
         if data is not None:
             self.fromString(data)
@@ -1610,23 +1786,30 @@ class NDRCALL(NDRCONSTRUCTEDTYPE):
             if hasattr(self, 'align64'):
                 self.align = self.align64
 
-        for fieldName, fieldTypeOrClass in self.commonHdr+self.structure+self.referent:
-            if self.isNDR(fieldTypeOrClass):
-               if self.isPointer(fieldTypeOrClass):
-                   self.fields[fieldName] = fieldTypeOrClass(isNDR64 = self._isNDR64, topLevel = True)
-               elif self.isUnion(fieldTypeOrClass):
-                   self.fields[fieldName] = fieldTypeOrClass(isNDR64 = self._isNDR64, topLevel = True)
-               else:
-                   self.fields[fieldName] = fieldTypeOrClass(isNDR64 = self._isNDR64)
+        isNDR = self.isNDR
+        isPointer = self.isPointer
+        isUnion = self.isUnion
+        fields = self.fields
+        for fieldName, fieldTypeOrClass in self.commonHdr + self.structure + self.referent:
+            if isNDR(fieldTypeOrClass):
+                if isPointer(fieldTypeOrClass) or isUnion(fieldTypeOrClass):
+                    fields[fieldName] = fieldTypeOrClass(isNDR64=isNDR64, topLevel=True)
+                else:
+                    fields[fieldName] = fieldTypeOrClass(isNDR64=isNDR64)
             elif fieldTypeOrClass == ':':
-               self.fields[fieldName] = None
-            elif len(fieldTypeOrClass.split('=')) == 2:
-               try:
-                   self.fields[fieldName] = eval(fieldTypeOrClass.split('=')[1])
-               except:
-                   self.fields[fieldName] = None
+                fields[fieldName] = None
             else:
-               self.fields[fieldName] = 0
+                has_default, val, code = _resolve_default(fieldTypeOrClass)
+                if has_default:
+                    if val is _SENTINEL_DYNAMIC:
+                        try:
+                            fields[fieldName] = eval(code)
+                        except Exception:
+                            fields[fieldName] = None
+                    else:
+                        fields[fieldName] = val
+                else:
+                    fields[fieldName] = 0
 
         if data is not None:
             self.fromString(data)
