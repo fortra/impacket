@@ -54,6 +54,14 @@ class FakeSMBConnection:
         callback(b'server-controlled bytes')
 
 
+class FailingDownloadSMBConnection(FakeSMBConnection):
+    def listPath(self, share, path):
+        return [FakeSharedFile('sub\\file.txt', False)]
+
+    def getFileEx(self, share, path, callback):
+        raise RuntimeError('download failed')
+
+
 class NestedFilesSMBConnection(FakeSMBConnection):
     def listPath(self, share, path):
         if path == '\\inside\\*':
@@ -153,6 +161,46 @@ class MiniImpacketShellRgetTests(unittest.TestCase):
             self.assertTrue(os.path.islink(os.path.join(outside_dir, 'nested.txt')))
             with open(safe_target, 'rb') as file_handle:
                 self.assertEqual(file_handle.read(), b'original bytes')
+
+
+class MiniImpacketShellGetCleanupTests(unittest.TestCase):
+    def _check_failed_download_cleanup(self, action):
+        """A failed download must remove only the local file it created.
+
+        The remote name 'sub\\file.txt' must not be passed to os.remove():
+        on Windows a server-supplied '..\\..\\file.txt' would otherwise
+        delete a file outside the download directory, while the empty
+        local 'file.txt' created for the download would be left behind.
+        """
+        with tempfile.TemporaryDirectory() as temp_dir:
+            victim = os.path.join(temp_dir, 'sub\\file.txt')
+            with open(victim, 'w') as file_handle:
+                file_handle.write('victim bytes')
+
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(temp_dir)
+                shell = MiniImpacketShell(FailingDownloadSMBConnection())
+                shell.tid = 1
+                shell.share = 'share'
+                shell.pwd = '\\inside'
+
+                with self.assertRaises(RuntimeError):
+                    action(shell)
+            finally:
+                os.chdir(old_cwd)
+
+            with open(victim) as file_handle:
+                self.assertEqual(file_handle.read(), 'victim bytes')
+            self.assertFalse(os.path.exists(os.path.join(temp_dir, 'file.txt')))
+
+    def test_get_failure_removes_local_file_not_remote_path(self):
+        self._check_failed_download_cleanup(
+            lambda shell: shell.do_get('sub/file.txt'))
+
+    def test_mget_failure_removes_local_file_not_remote_path(self):
+        self._check_failed_download_cleanup(
+            lambda shell: shell.do_mget('*'))
 
 
 if __name__ == '__main__':

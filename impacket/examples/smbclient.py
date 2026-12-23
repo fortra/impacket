@@ -650,14 +650,17 @@ class MiniImpacketShell(cmd.Cmd):
             if file_tuple[1] == 0:
                 filename = file_tuple[0]
                 filename = filename.replace('/', '\\')
-                fh = open(ntpath.basename(filename), 'wb')
+                local_filename = ntpath.basename(filename)
+                fh = open(local_filename, 'wb')
                 pathname = ntpath.join(self.pwd, filename)
                 try:
                     LOG.info("Downloading %s" % (filename))
                     self.smb.getFileEx(self.share, pathname, fh.write)
                 except:
                     fh.close()
-                    os.remove(filename)
+                    # Remove the local file we created, not the
+                    # server-supplied remote path.
+                    os.remove(local_filename)
                     raise
                 fh.close()
 
@@ -764,13 +767,15 @@ class MiniImpacketShell(cmd.Cmd):
             LOG.error("No share selected")
             return
         filename = filename.replace('/','\\')
-        fh = open(ntpath.basename(filename),'wb')
+        local_filename = ntpath.basename(filename)
+        fh = open(local_filename,'wb')
         pathname = ntpath.join(self.pwd,filename)
         try:
             self.smb.getFileEx(self.share, pathname, fh.write)
         except:
             fh.close()
-            os.remove(filename)
+            # Remove the local file we created, not the remote path.
+            os.remove(local_filename)
             raise
         fh.close()
 
