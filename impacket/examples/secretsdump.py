@@ -97,6 +97,7 @@ from impacket.krb5.kerberosv5 import getKerberosTGSRequestEnctypes, sendReceive
 from impacket.krb5.types import KerberosTime, Principal, Ticket
 from impacket.krb5 import pac
 from impacket.dcerpc.v5.ndr import NDRULONG
+from impacket.examples.utils import parse_credentials
 try:
     from Cryptodome.Cipher import DES, ARC4, AES
     from Cryptodome.Hash import HMAC, MD4, MD5
@@ -3017,6 +3018,26 @@ class NTDSHashes:
 
         return self.__getAccountDomainSid(objectSid) == self.__localDomainSid
 
+    def __isRequestedUser(self, record):
+        # Offline (VSS / WMI shadow snapshot) equivalent of the DRSUAPI -just-dc-user filter
+        if self.__justUser is None:
+            return True
+
+        requestedDomain, requestedUser, _ = parse_credentials(self.__justUser.replace('\\', '/'))
+
+        sAMAccountName = record[self.NAME_TO_INTERNAL['sAMAccountName']]
+        if sAMAccountName is None:
+            return False
+        if sAMAccountName.lower() != requestedUser.lower():
+            return False
+
+        if requestedDomain and self.__domainFQDN:
+            domainNames = {self.__domainFQDN.lower(), self.__domainFQDN.split('.')[0].lower()}
+            if requestedDomain.lower() not in domainNames:
+                return False
+
+        return True
+
     def getResumeSessionFile(self):
         return self.__resumeSession.getFileName()
 
@@ -3760,6 +3781,8 @@ class NTDSHashes:
                         LOG.info('Reading and decrypting hashes from %s ' % self.__NTDS)
                     # First of all, if we have users already cached, let's decrypt their hashes
                     for record in ([] if self.__justTrustKeys else self.__tmpUsers):
+                        if not self.__isRequestedUser(record):
+                            continue
                         try:
                             self.__decryptHash(record, outputFile=hashesOutputFile)
                             if self.__justNTLM is False:
@@ -3794,7 +3817,7 @@ class NTDSHashes:
                         if record is None:
                             break
                         try:
-                            if self.__isLocalDomainAccount(record):
+                            if self.__isLocalDomainAccount(record) and self.__isRequestedUser(record):
                                 self.__decryptHash(record, outputFile=hashesOutputFile)
                                 if self.__justNTLM is False:
                                     self.__decryptSupplementalInfo(record, None, keysOutputFile, clearTextOutputFile)
