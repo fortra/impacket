@@ -179,15 +179,23 @@ class PacketBuffer(object):
     def compute_checksum(self, anArray):
         "Return the one's complement of the one's complement sum of all the 16-bit words in 'anArray'"
         nleft = len(anArray)
-        sum = 0
+        if isinstance(anArray, (bytes, bytearray, memoryview, array.array)):
+            buf = memoryview(anArray)
+            if buf.format == 'B' and buf.ndim == 1 and buf.c_contiguous:
+                # Fast path: unpack all big-endian 16-bit words at once
+                total = sum(struct.unpack_from('>%dH' % (nleft >> 1), buf, 0))
+                if nleft & 1:
+                    total += buf[nleft - 1] << 8
+                return self.normalize_checksum(total)
+        total = 0
         pos = 0
         while nleft > 1:
-            sum = anArray[pos] * 256 + (anArray[pos + 1] + sum)
+            total = anArray[pos] * 256 + (anArray[pos + 1] + total)
             pos = pos + 2
             nleft = nleft - 2
         if nleft == 1:
-            sum = sum + anArray[pos] * 256
-        return self.normalize_checksum(sum)
+            total = total + anArray[pos] * 256
+        return self.normalize_checksum(total)
 
     def normalize_checksum(self, aValue):
         sum = aValue
