@@ -96,6 +96,7 @@ from impacket.krb5.kerberosv5 import getKerberosTGSRequestEnctypes, sendReceive
 from impacket.krb5.types import KerberosTime, Principal, Ticket
 from impacket.krb5 import pac
 from impacket.dcerpc.v5.ndr import NDRULONG
+from impacket.examples.utils import parse_credentials
 try:
     from Cryptodome.Cipher import DES, ARC4, AES
     from Cryptodome.Hash import HMAC, MD4, MD5
@@ -2995,13 +2996,20 @@ class NTDSHashes:
         if self.__justUser is None:
             return True
 
-        requestedUser = self.__justUser.replace('/', '\\').split('\\')[-1]
+        requestedDomain, requestedUser, _ = parse_credentials(self.__justUser.replace('\\', '/'))
 
         sAMAccountName = record[self.NAME_TO_INTERNAL['sAMAccountName']]
         if sAMAccountName is None:
             return False
+        if sAMAccountName.lower() != requestedUser.lower():
+            return False
 
-        return sAMAccountName.lower() == requestedUser.lower()
+        if requestedDomain and self.__domainFQDN:
+            domainNames = {self.__domainFQDN.lower(), self.__domainFQDN.split('.')[0].lower()}
+            if requestedDomain.lower() not in domainNames:
+                return False
+
+        return True
 
     def getResumeSessionFile(self):
         return self.__resumeSession.getFileName()
