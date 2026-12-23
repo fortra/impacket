@@ -97,7 +97,7 @@ if __name__ == '__main__':
         localOperations = LocalOperations(options.system)
         bootkey = localOperations.getBootKey()
     
-    hive = SAMHashes(options.sam, bootkey, False)
+    hive = SAMHashes(options.sam, bootkey, mode='r+b')
 
     if options.hashes:
         if ':' not in options.hashes:

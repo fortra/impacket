@@ -90,7 +90,8 @@ from impacket.crypto import transformKey
 from impacket.krb5 import constants
 from impacket.krb5.asn1 import Ticket as TicketAsn1, EncTicketPart, AP_REQ, seq_set, Authenticator, TGS_REQ, \
     seq_set_iter, TGS_REP, EncTGSRepPart, KERB_KEY_LIST_REP, AuthorizationData
-from impacket.krb5.constants import ProtocolVersionNumber, TicketFlags, PrincipalNameType, encodeFlags, EncryptionTypes
+from impacket.krb5.constants import ProtocolVersionNumber, TicketFlags, PrincipalNameType, encodeFlags, EncryptionTypes, \
+    ENCRYPTION_TYPE_NAMES, etype_display_name
 from impacket.krb5.crypto import string_to_key, Key, _enctype_table
 from impacket.krb5.kerberosv5 import getKerberosTGSRequestEnctypes, sendReceive
 from impacket.krb5.types import KerberosTime, Principal, Ticket
@@ -989,10 +990,20 @@ class RemoteOperations:
         # First of all stop the service if it was originally stopped
         if self.__shouldStop is True:
             LOG.info('Stopping service %s' % self.__serviceName)
-            scmr.hRControlService(self.__scmr, self.__serviceHandle, scmr.SERVICE_CONTROL_STOP)
+            try:
+                scmr.hRControlService(self.__scmr, self.__serviceHandle, scmr.SERVICE_CONTROL_STOP)
+            except DCERPCException as e:
+                # Not running (e.g. starting it failed in enableRegistry()): nothing to stop, go on with the restore
+                # Running dependents (e.g. Dfs on a DC, after an idle stop): it cannot be stopped, go on with the restore
+                if e.get_error_code() == system_errors.ERROR_DEPENDENT_SERVICES_RUNNING:
+                    LOG.info('Service %s cannot be stopped, other running services depend on it' % self.__serviceName)
+                elif e.get_error_code() != system_errors.ERROR_SERVICE_NOT_ACTIVE:
+                    raise
+            self.__shouldStop = False
         if self.__disabled is True:
             LOG.info('Restoring the disabled state for service %s' % self.__serviceName)
             scmr.hRChangeServiceConfigW(self.__scmr, self.__serviceHandle, dwStartType = 0x4)
+            self.__disabled = False
         if self.__serviceDeleted is False and self.__tmpServiceName is not None:
             # Check again the service we created does not exist, starting a new connection
             # Why?.. Hitting CTRL+C might break the whole existing DCE connection
@@ -1012,6 +1023,7 @@ class RemoteOperations:
                 resp = scmr.hROpenServiceW(self.__scmr, self.__scManagerHandle, self.__tmpServiceName)
                 service = resp['lpServiceHandle']
                 scmr.hRDeleteService(self.__scmr, service)
+                self.__serviceDeleted = True
                 scmr.hRControlService(self.__scmr, service, scmr.SERVICE_CONTROL_STOP)
                 scmr.hRCloseServiceHandle(self.__scmr, service)
                 scmr.hRCloseServiceHandle(self.__scmr, self.__serviceHandle)
@@ -1022,18 +1034,25 @@ class RemoteOperations:
                 # If service does not exist it'll trigger an exception
                 # So. we just wanna be sure we delete it, no need to
                 # show this exception message
-                pass
+                if str(e).find('ERROR_SERVICE_DOES_NOT_EXIST') >= 0:
+                    # Nothing left to delete, so a later call must not open a new connection for it
+                    self.__serviceDeleted = True
 
     def finish(self):
+        # Safe to call more than once: each step is marked as done once it succeeds, so a later call only retries what failed
         self.__restore()
         if self.__rrp is not None:
             self.__rrp.disconnect()
+            self.__rrp = None
         if self.__drsr is not None:
             self.__drsr.disconnect()
+            self.__drsr = None
         if self.__samr is not None:
             self.__samr.disconnect()
+            self.__samr = None
         if self.__lsa is not None:
             self.__lsa.disconnect()
+            self.__lsa = None
         if self.__scmr is not None:
             try:
                 self.__scmr.disconnect()
@@ -1042,6 +1061,20 @@ class RemoteOperations:
                     pass
                 else:
                     raise
+            self.__scmr = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        # Restore the remote state (RemoteRegistry service, RPC handles) when leaving the with block, even after an error
+        try:
+            self.finish()
+        except Exception as e:
+            # A cleanup failure must not hide the exception raised inside the with block
+            if exc_type is None:
+                raise
+            LOG.error('Error while restoring the remote state: %s' % str(e))
 
     def getBootKey(self):
         bootKey = b''
@@ -1488,10 +1521,10 @@ class CryptoCommon:
 
 
 class OfflineRegistry:
-    def __init__(self, hiveFile = None, isRemote = False):
+    def __init__(self, hiveFile=None, isRemote=False, mode='r+b'):
         self.__hiveFile = hiveFile
         if self.__hiveFile is not None:
-            self.__registryHive = winregistry.get_registry_parser(self.__hiveFile, isRemote)
+            self.__registryHive = winregistry.get_registry_parser(self.__hiveFile, isRemote, mode=mode)
 
     def enumKey(self, searchKey):
         parentKey = self.__registryHive.findKey(searchKey)
@@ -1543,8 +1576,9 @@ class OfflineRegistry:
             self.__registryHive.close()
 
 class SAMHashes(OfflineRegistry):
-    def __init__(self, samFile, bootKey, isRemote=False, history=False, printUserStatus=False, perSecretCallback=lambda secret: _print_helper(secret), pwdLastSet=False):
-        OfflineRegistry.__init__(self, samFile, isRemote)
+    def __init__(self, samFile, bootKey, isRemote=False, history=False, printUserStatus=False,
+                 perSecretCallback=lambda secret: _print_helper(secret), pwdLastSet=False, mode='r+b'):
+        OfflineRegistry.__init__(self, samFile, isRemote, mode=mode)
         self.__samFile = samFile
         self.__hashedBootKey = b''
         self.__bootKey = bootKey
@@ -2109,8 +2143,8 @@ class LSASecrets(OfflineRegistry):
 
     def __init__(self, securityFile, bootKey, remoteOps=None, isRemote=False, history=False,
                  perSecretCallback=lambda secretType, secret: _print_helper(secret),
-                 systemHive=None):
-        OfflineRegistry.__init__(self, securityFile, isRemote)
+                 systemHive=None, mode='r+b'):
+        OfflineRegistry.__init__(self, securityFile, isRemote, mode=mode)
         self.__hashedBootKey = b''
         self.__bootKey = bootKey
         self.__LSAKey = b''
@@ -2222,7 +2256,7 @@ class LSASecrets(OfflineRegistry):
 
     def getServiceUser(self, svcName):
         LOG.debug(f'Retrieving {svcName}\'s user')
-        winreg = winregistry.get_registry_parser(self.__systemHive, False)
+        winreg = winregistry.get_registry_parser(self.__systemHive, mode='rb')
         user = '(Unknown User)'
         try:
             currentControlSet = winreg.getValue('\\Select\\Current')[1]
@@ -2642,8 +2676,6 @@ def _parse_trust_auth_info(blob):
     return currentKey, previousKey
 
 
-_TRUST_KERBEROS_TYPE = {17: 'aes128-cts-hmac-sha1-96', 18: 'aes256-cts-hmac-sha1-96'}
-
 # Attribute identifiers replicated for a trustedDomain object via DRSUAPI.
 TRUST_ATTRTYP_TO_ATTID = {
     'trustPartner': '1.2.840.113556.1.4.133',
@@ -2679,10 +2711,11 @@ def _derive_trust_kerberos_keys(rawSecret, domain, partner, isIncoming, partnerF
     for etype in (int(constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value),
                   int(constants.EncryptionTypes.aes128_cts_hmac_sha1_96.value)):
         keyFqdn = string_to_key(etype, secret, salt_fqdn, None)
-        out.append((_TRUST_KERBEROS_TYPE[etype], hexlify(keyFqdn.contents).decode('utf-8')))
+        typename = etype_display_name(etype)
+        out.append((typename, hexlify(keyFqdn.contents).decode('utf-8')))
         if salt_nb is not None:
             keyNb = string_to_key(etype, secret, salt_nb, None)
-            out.append((_TRUST_KERBEROS_TYPE[etype] + ' (trust account)', hexlify(keyNb.contents).decode('utf-8')))
+            out.append((typename + ' (trust account)', hexlify(keyNb.contents).decode('utf-8')))
     return out
 
 
@@ -2710,7 +2743,7 @@ def _getDomainFQDNFromSecurityHive(securityHiveFile):
         return raw[8:8 + length].decode('utf-16-le').rstrip('\x00')
 
     try:
-        registry = OfflineRegistry(securityHiveFile)
+        registry = OfflineRegistry(securityHiveFile, mode='rb')
         dnDdnValue = registry.getValue('\\Policy\\PolDnDDN\\default')
         if dnDdnValue is None:
             return None
@@ -2786,13 +2819,7 @@ class NTDSHashes:
         'userAccountControl':'1.2.840.113556.1.4.8',
     }
 
-    KERBEROS_TYPE = {
-        1:'dec-cbc-crc',
-        3:'des-cbc-md5',
-        17:'aes128-cts-hmac-sha1-96',
-        18:'aes256-cts-hmac-sha1-96',
-        0xffffff74:'rc4_hmac',
-    }
+    KERBEROS_TYPE = ENCRYPTION_TYPE_NAMES
 
     INTERNAL_TO_NAME = dict((v,k) for k,v in NAME_TO_INTERNAL.items())
 
@@ -4066,7 +4093,7 @@ class LocalOperations:
         # Local Version whenever we are given the files directly
         bootKey = b''
         tmpKey = b''
-        winreg = winregistry.get_registry_parser(self.__systemHive, False)
+        winreg = winregistry.get_registry_parser(self.__systemHive, mode='rb')
         # We gotta find out the Current Control Set
         currentControlSet = self.__getCurrentControlSet(winreg)
         for key in ['JD', 'Skew1', 'GBG', 'Data']:
@@ -4089,7 +4116,7 @@ class LocalOperations:
 
     def checkNoLMHashPolicy(self):
         LOG.debug('Checking NoLMHash Policy')
-        winreg = winregistry.get_registry_parser(self.__systemHive, False)
+        winreg = winregistry.get_registry_parser(self.__systemHive, mode='rb')
         # We gotta find out the Current Control Set
         currentControlSet = self.__getCurrentControlSet(winreg)
 

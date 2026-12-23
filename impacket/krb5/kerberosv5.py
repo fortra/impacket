@@ -33,7 +33,7 @@ from impacket.krb5.asn1 import AS_REQ, AP_REQ, TGS_REQ, KERB_PA_PAC_REQUEST, KRB
     EncryptedData, Authenticator, EncASRepPart, EncTGSRepPart, seq_set, seq_set_iter, KERB_ERROR_DATA, METHOD_DATA, \
     ETYPE_INFO2, ETYPE_INFO, AP_REP, EncAPRepPart, KERB_SUPERSEDED_BY_USER
 from impacket.krb5.types import KerberosTime, Principal, Ticket
-from impacket.krb5.gssapi import CheckSumField, GSS_C_DCE_STYLE, GSS_C_MUTUAL_FLAG, GSS_C_REPLAY_FLAG, \
+from impacket.krb5.gssapi import GSSAPI, CheckSumField, GSS_C_DCE_STYLE, GSS_C_MUTUAL_FLAG, GSS_C_REPLAY_FLAG, \
     GSS_C_SEQUENCE_FLAG, GSS_C_CONF_FLAG, GSS_C_INTEG_FLAG
 from impacket.krb5 import constants
 from impacket.krb5.crypto import Key, _enctype_table, InvalidChecksum
@@ -80,7 +80,20 @@ def getKerberosTGSRequestEnctypes(etypes=None):
     return normalizedEtypes
 
 
-def sendReceive(data, host, kdcHost, port=88, timeout=None):
+def recvExactly(s, n, targetHost, port):
+    # A peer that stops mid-answer returns empty reads forever, so report the disconnection instead of spinning.
+    data = b''
+    while len(data) < n:
+        chunk = s.recv(n - len(data))
+        if not chunk:
+            raise socket.error("Connection error (%s:%s)" % (targetHost, port),
+                               'KDC closed the connection after %d of %d bytes' % (len(data), n))
+        data += chunk
+    return data
+
+
+def sendReceive(data, host, kdcHost, port=88, timeout=None, replyTimeout=None):
+    # timeout bounds only the connect, as in LDAP: a slow KDC answer must still complete unless replyTimeout is set.
     if kdcHost is None:
         targetHost = host
     else:
@@ -94,17 +107,21 @@ def sendReceive(data, host, kdcHost, port=88, timeout=None):
         s = socket.socket(af, socktype, proto)
         s.settimeout(timeout)
         s.connect(sa)
-        s.settimeout(None)
+        s.settimeout(replyTimeout)
     except socket.error as e:
         raise socket.error("Connection error (%s:%s)" % (targetHost, port), e)
 
-    s.sendall(messageLen + data)
+    try:
+        s.sendall(messageLen + data)
 
-    recvDataLen = struct.unpack('!i', s.recv(4))[0]
+        recvDataLen = struct.unpack('!i', recvExactly(s, 4, targetHost, port))[0]
+        if recvDataLen <= 0:
+            raise socket.error("Connection error (%s:%s)" % (targetHost, port),
+                               'KDC announced a %d byte answer' % recvDataLen)
 
-    r = s.recv(recvDataLen)
-    while len(r) < recvDataLen:
-        r += s.recv(recvDataLen-len(r))
+        r = recvExactly(s, recvDataLen, targetHost, port)
+    finally:
+        s.close()
 
     try:
         krbError = KerberosError(packet = decoder.decode(r, asn1Spec = KRB_ERROR())[0])
@@ -529,6 +546,10 @@ def getKerberosTGS(serverName, domain, kdcHost, tgt, cipher, sessionKey, renew =
 ################################################################################
 # DCE RPC Helpers
 ################################################################################
+# What getKerberosType1() negotiates, getKerberosType3() needs both to compute the SPNEGO mechListMIC
+KERBEROS_TYPE1_MECH_TYPES = [TypesMech['MS KRB5 - Microsoft Kerberos 5']]
+KERBEROS_TYPE1_SEQ_NUMBER = 0
+
 def getKerberosType3(cipher, sessionKey, auth_data):
     negTokenResp = SPNEGO_NegTokenResp(auth_data)
     if negTokenResp.isNegoExSelected():
@@ -577,6 +598,11 @@ def getKerberosType3(cipher, sessionKey, auth_data):
 
     resp = SPNEGO_NegTokenResp()
     resp['ResponseToken'] = encoder.encode(ap_rep)
+    # RFC 4178 5: Windows Server vNext rejects the last leg without a mechListMIC, signed with the acceptor subkey
+    negTokenInit = SPNEGO_NegTokenInit()
+    negTokenInit['MechTypes'] = KERBEROS_TYPE1_MECH_TYPES
+    resp['mechListMIC'] = GSSAPI(cipher).GSS_GetMIC(sessionKey2, negTokenInit.getMechTypesDER(), KERBEROS_TYPE1_SEQ_NUMBER,
+                                                    pad=False)
 
     return cipher, sessionKey2, resp.getData()
 
@@ -668,7 +694,7 @@ def getKerberosType1(username, password, domain, lmhash, nthash, aesKey='', TGT 
     blob = SPNEGO_NegTokenInit()
 
     # Kerberos
-    blob['MechTypes'] = [TypesMech['MS KRB5 - Microsoft Kerberos 5']]
+    blob['MechTypes'] = KERBEROS_TYPE1_MECH_TYPES
 
     # Let's extract the ticket from the TGS
     tgs = decoder.decode(tgs, asn1Spec = TGS_REP())[0]
@@ -704,7 +730,7 @@ def getKerberosType1(username, password, domain, lmhash, nthash, aesKey='', TGT 
     chkField['Flags'] = GSS_C_CONF_FLAG | GSS_C_INTEG_FLAG | GSS_C_SEQUENCE_FLAG | GSS_C_REPLAY_FLAG | GSS_C_MUTUAL_FLAG | GSS_C_DCE_STYLE
     #chkField['Flags'] = GSS_C_INTEG_FLAG | GSS_C_SEQUENCE_FLAG | GSS_C_REPLAY_FLAG | GSS_C_MUTUAL_FLAG | GSS_C_DCE_STYLE
     authenticator['cksum']['checksum'] = chkField.getData()
-    authenticator['seq-number'] = 0
+    authenticator['seq-number'] = KERBEROS_TYPE1_SEQ_NUMBER
     encodedAuthenticator = encoder.encode(authenticator)
 
     # Key Usage 11

@@ -11,6 +11,7 @@
 
 import pytest
 import unittest
+from unittest.mock import Mock, patch
 from tests import RemoteTestCase
 
 from impacket.dcerpc.v5.ndr import NDRCALL
@@ -19,6 +20,54 @@ from impacket.dcerpc.v5.dtypes import NULL
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_INTEGRITY, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, \
     RPC_C_AUTHN_LEVEL_NONE, RPC_C_AUTHN_GSS_NEGOTIATE, RPC_C_AUTHN_WINNT
 from impacket.dcerpc.v5.dtypes import RPC_UNICODE_STRING
+
+
+class SMBTransportDisconnectTests(unittest.TestCase):
+    def test_disconnect_before_tree_connected(self):
+        for operation in ('login', 'connectTree'):
+            with self.subTest(operation=operation), patch.object(transport, 'SMBConnection') as factory:
+                connection = factory.return_value
+                getattr(connection, operation).side_effect = OSError(operation)
+                dce = transport.SMBTransport('server').get_dce_rpc()
+
+                with self.assertRaisesRegex(OSError, operation):
+                    try:
+                        dce.connect()
+                    finally:
+                        dce.disconnect()
+
+                connection.disconnectTree.assert_not_called()
+                connection.close.assert_called_once_with()
+
+    def test_disconnect_shared_connection_only_releases_acquired_tree_once(self):
+        connection = Mock(spec=transport.SMBConnection)
+        connection.getCredentials.return_value = ('user', 'password', 'domain', '', '')
+        connection.connectTree.return_value = 0
+        dce = transport.SMBTransport('server', smb_connection=connection).get_dce_rpc()
+
+        dce.disconnect()
+        connection.disconnectTree.assert_not_called()
+        dce.connect()
+        dce.disconnect()
+        dce.disconnect()
+
+        connection.disconnectTree.assert_called_once_with(0)
+        connection.logoff.assert_not_called()
+        connection.close.assert_not_called()
+
+    @patch.object(transport, 'SMBConnection')
+    def test_disconnect_closes_owned_connection_on_tree_error(self, factory):
+        connection = factory.return_value
+        connection.disconnectTree.side_effect = OSError('tree disconnect failed')
+        rpc_transport = transport.SMBTransport('server')
+        rpc_transport.connect()
+
+        with self.assertRaisesRegex(OSError, 'tree disconnect failed'):
+            rpc_transport.disconnect()
+        rpc_transport.disconnect()
+
+        connection.close.assert_called_once_with()
+        self.assertIsNone(rpc_transport.get_socket())
 
 
 # aimed at testing just the DCERPC engine, not the particular

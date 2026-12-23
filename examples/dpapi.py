@@ -82,7 +82,8 @@ class DPAPI:
         localOperations = LocalOperations(self.options.system)
         bootKey = localOperations.getBootKey()
 
-        lsaSecrets = LSASecrets(self.options.security, bootKey, None, isRemote=False, history=False, perSecretCallback = self.getDPAPI_SYSTEM)
+        lsaSecrets = LSASecrets(self.options.security, bootKey, None, isRemote=False, history=False,
+                                perSecretCallback=self.getDPAPI_SYSTEM, mode='rb')
 
         lsaSecrets.dumpSecrets()
 
