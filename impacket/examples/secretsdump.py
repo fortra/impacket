@@ -1574,11 +1574,31 @@ class OfflineRegistry:
             # Remove temp file and whatever else is needed
             self.__registryHive.close()
 
+def decodeStoredSecurityQuestions(blob, label):
+    try:
+        decoded = json.loads(blob.decode('utf-16le').replace('\xa0', ' '))
+    except Exception:
+        return None
+
+    if decoded.get('version') == 1:
+        output = [' - Version : %d' % decoded['version']]
+        for qk in decoded.get('questions', []):
+            output.append(' | Question: %s' % qk.get('question', ''))
+            output.append(' | |--> Answer: %s' % qk.get('answer', ''))
+        return 'Security Questions for user %s: \n%s' % (label, '\n'.join(output))
+
+    LOG.warning("Unknown SQSA version (%s), please open an issue with the following data so we can add a parser for it." % str(decoded.get('version')))
+    LOG.warning("Don't forget to remove sensitive content before sending the data in a Github issue.")
+    return json.dumps(decoded, indent=4)
+
+
 class SAMHashes(OfflineRegistry):
     def __init__(self, samFile, bootKey, isRemote=False, history=False, printUserStatus=False,
-                 perSecretCallback=lambda secret: _print_helper(secret), pwdLastSet=False, mode='r+b'):
+                 perSecretCallback=lambda secret: _print_helper(secret), pwdLastSet=False, mode='r+b',
+                 securityQuestions=False):
         OfflineRegistry.__init__(self, samFile, isRemote, mode=mode)
         self.__samFile = samFile
+        self.__securityQuestions = securityQuestions
         self.__hashedBootKey = b''
         self.__bootKey = bootKey
         self.__printUserStatus = printUserStatus
@@ -1895,6 +1915,7 @@ class SAMHashes(OfflineRegistry):
         empty_nt_hex = hexlify(ntlm.NTOWFv1('', '')).decode('utf-8')
 
         for rid in rids:
+            rid_hex = rid
             disabled = locked_out = auto_locked = is_admin = False
 
             userAccountF = USER_ACCOUNT_F(self.getValue(ntpath.join(usersKey, rid, 'F'))[1])
@@ -1975,6 +1996,13 @@ class SAMHashes(OfflineRegistry):
 
             self.__itemsFound[rid] = answer
             self.__perSecretCallback(answer)
+
+            if self.__securityQuestions:
+                resetData = self.getValue(ntpath.join(usersKey, rid_hex, 'ResetData'))
+                if resetData is not None and len(resetData) > 1 and resetData[1]:
+                    questions = decodeStoredSecurityQuestions(resetData[1], userName)
+                    if questions is not None:
+                        self.__perSecretCallback(questions)
 
             if self.__history:
                 try:
@@ -2448,24 +2476,9 @@ class LSASecrets(OfflineRegistry):
         elif re.match(r'^L\$_SQSA_(S-[0-9]-[0-9]-([0-9])+-([0-9])+-([0-9])+-([0-9])+-([0-9])+)$', upperName) is not None:
             # Decode stored security questions
             sid = re.search(r'^L\$_SQSA_(S-[0-9]-[0-9]-([0-9])+-([0-9])+-([0-9])+-([0-9])+-([0-9])+)$', upperName).group(1)
-            try:
-                strDecoded = secretItem.decode('utf-16le').replace('\xa0',' ')
-                strDecoded = json.loads(strDecoded)
-            except:
-                pass
-            else:
-                output = []
-                if strDecoded['version'] == 1:
-                    output.append(" - Version : %d" % strDecoded['version'])
-                    for qk in strDecoded['questions']:
-                        output.append(" | Question: %s" % qk['question'])
-                        output.append(" | |--> Answer: %s" % qk['answer'])
-                    output = '\n'.join(output)
-                    secret = 'Security Questions for user %s: \n%s' % (sid, output)
-                else:
-                    LOG.warning("Unknown SQSA version (%s), please open an issue with the following data so we can add a parser for it." % str(strDecoded['version']))
-                    LOG.warning("Don't forget to remove sensitive content before sending the data in a Github issue.")
-                    secret = json.dumps(strDecoded, indent=4)
+            decoded = decodeStoredSecurityQuestions(secretItem, sid)
+            if decoded is not None:
+                secret = decoded
 
         if secret != '':
             printableSecret = secret
