@@ -21,7 +21,6 @@
 import random
 import inspect
 from struct import pack, unpack_from, calcsize
-from six import with_metaclass
 from binascii import hexlify
 
 from impacket import LOG
@@ -441,7 +440,7 @@ class EnumType(type):
     def __getattr__(self, attr):
         return self.enumItems[attr].value
 
-class NDRENUM(with_metaclass(EnumType, NDR)):
+class NDRENUM(NDR, metaclass=EnumType):
     align = 2
     align64 = 4
     structure = (

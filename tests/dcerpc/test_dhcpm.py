@@ -30,7 +30,6 @@ import socket
 import struct
 import pytest
 import unittest
-from six import assertRaisesRegex
 
 from tests.dcerpc import DCERPCTests
 
@@ -55,7 +54,7 @@ class DHCPMTests(DCERPCTests):
         request['SearchInfo']['SearchInfo']['ClientName'] = self.serverName + "\0"
         request.dump()
 
-        with assertRaisesRegex(self, DCERPCException, "ERROR_DHCP_JET_ERROR"):
+        with self.assertRaisesRegex(DCERPCException, "ERROR_DHCP_JET_ERROR"):
             dce.request(request)
 
         #request['SearchInfo']['SearchType'] = dhcpm.DHCP_SEARCH_INFO_TYPE.DhcpClientIpAddress
@@ -64,17 +63,17 @@ class DHCPMTests(DCERPCTests):
         #request['SearchInfo']['SearchInfo']['ClientIpAddress'] = ip
         #request.dump()
 
-        #with assertRaisesRegex(self, DCERPCException, "ERROR_DHCP_JET_ERROR"):
+        #with self.assertRaisesRegex(DCERPCException, "ERROR_DHCP_JET_ERROR"):
         #    dce.request(request)
 
     def test_hDhcpGetClientInfoV4(self):
         dce, rpctransport = self.connect(iface_uuid=self.iface_uuid_v1)
 
-        with assertRaisesRegex(self, DCERPCException, "ERROR_DHCP_JET_ERROR"):
+        with self.assertRaisesRegex(DCERPCException, "ERROR_DHCP_JET_ERROR"):
             dhcpm.hDhcpGetClientInfoV4(dce, dhcpm.DHCP_SEARCH_INFO_TYPE.DhcpClientName, self.serverName + "\0")
 
         #ip = struct.unpack("!I", socket.inet_aton(self.machine))[0]
-        #with assertRaisesRegex(self, DCERPCException, "ERROR_DHCP_JET_ERROR"):
+        #with self.assertRaisesRegex(DCERPCException, "ERROR_DHCP_JET_ERROR"):
         #    dhcpm.hDhcpGetClientInfoV4(dce, dhcpm.DHCP_SEARCH_INFO_TYPE.DhcpClientIpAddress, ip)
 
     def test_DhcpV4GetClientInfo(self):
@@ -88,7 +87,7 @@ class DHCPMTests(DCERPCTests):
 
         # The DHCP client is probably not created but if we received an invalid DHCP client error
         # means the search info had no corresponding IPv4 lease records.
-        with assertRaisesRegex(self, DCERPCException, "ERROR_DHCP_INVALID_DHCP_CLIENT"):
+        with self.assertRaisesRegex(DCERPCException, "ERROR_DHCP_INVALID_DHCP_CLIENT"):
             dce.request(request)
 
         #request['SearchInfo']['SearchType'] = dhcpm.DHCP_SEARCH_INFO_TYPE.DhcpClientIpAddress
@@ -97,13 +96,13 @@ class DHCPMTests(DCERPCTests):
         #request['SearchInfo']['SearchInfo']['ClientIpAddress'] = ip
         #request.dump()
 
-        #with assertRaisesRegex(self, DCERPCException, "ERROR_DHCP_INVALID_DHCP_CLIENT"):
+        #with self.assertRaisesRegex(DCERPCException, "ERROR_DHCP_INVALID_DHCP_CLIENT"):
         #    dce.request(request)
 
     def test_hDhcpEnumSubnetClientsV5(self):
         dce, rpctransport = self.connect(iface_uuid=self.iface_uuid_v2)
 
-        with assertRaisesRegex(self, DCERPCException, "ERROR_NO_MORE_ITEMS"):
+        with self.assertRaisesRegex(DCERPCException, "ERROR_NO_MORE_ITEMS"):
             dhcpm.hDhcpEnumSubnetClientsV5(dce)
 
     def test_hDhcpGetOptionValueV5(self):
@@ -112,7 +111,7 @@ class DHCPMTests(DCERPCTests):
         netId.append('0')
         subnet_id = struct.unpack("!I", socket.inet_aton('.'.join(netId)))[0]
 
-        with assertRaisesRegex(self, DCERPCException, "ERROR_DHCP_SUBNET_NOT_PRESENT"):
+        with self.assertRaisesRegex(DCERPCException, "ERROR_DHCP_SUBNET_NOT_PRESENT"):
             dhcpm.hDhcpGetOptionValueV5(dce, 3,
                                         dhcpm.DHCP_FLAGS_OPTION_DEFAULT, NULL, NULL,
                                         dhcpm.DHCP_OPTION_SCOPE_TYPE.DhcpSubnetOptions,

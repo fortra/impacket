@@ -53,15 +53,12 @@
 #       hosting. *CAREFUL!!!*
 #
 
+import configparser
 import sys
 import os
 import argparse
 import logging
 import ntpath
-try:
-    import ConfigParser
-except ImportError:
-    import configparser as ConfigParser
 from threading import Thread
 
 from impacket.examples import logger
@@ -82,7 +79,7 @@ class KarmaSMBServer(Thread):
         self.extensions = {}
 
         # Here we write a mini config for the server
-        smbConfig = ConfigParser.ConfigParser()
+        smbConfig = configparser.ConfigParser()
         smbConfig.add_section('global')
         smbConfig.set('global','server_name','server_name')
         smbConfig.set('global','server_os','UNIX')

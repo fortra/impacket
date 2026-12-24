@@ -24,7 +24,6 @@ import pytest
 import unittest
 from struct import unpack_from
 from uuid import uuid4
-from six import assertRaisesRegex
 from tests import get_remote_config
 from tests.dcerpc import DCERPCTests
 
@@ -151,7 +150,7 @@ class PARTests(DCERPCTests):
         request['Level'] = 1
         request['pDrivers'] = NULL
         request['cbBuf'] = 0
-        with assertRaisesRegex(self, par.DCERPCException, "ERROR_INSUFFICIENT_BUFFER"):
+        with self.assertRaisesRegex(par.DCERPCException, "ERROR_INSUFFICIENT_BUFFER"):
             dce.request(request, par.MSRPC_UUID_WINSPOOL)
 
     def test_hRpcAsyncEnumPrinterDrivers(self):
@@ -167,7 +166,7 @@ class PARTests(DCERPCTests):
         request['Level'] = 1
         request['pDriverDirectory'] = NULL
         request['cbBuf'] = 0
-        with assertRaisesRegex(self, par.DCERPCException, "ERROR_INSUFFICIENT_BUFFER"):
+        with self.assertRaisesRegex(par.DCERPCException, "ERROR_INSUFFICIENT_BUFFER"):
             dce.request(request, par.MSRPC_UUID_WINSPOOL)
 
     def test_hRpcAsyncGetPrinterDriverDirectory(self):

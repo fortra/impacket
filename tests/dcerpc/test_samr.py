@@ -81,7 +81,6 @@ from tests.dcerpc import DCERPCTests
 import string
 import random
 from six import b
-from six import assertRaisesRegex
 
 from impacket import crypto
 from impacket.dcerpc.v5 import samr
@@ -202,7 +201,7 @@ class SAMRTests(DCERPCTests):
         request['DesiredAccess'] = dtypes.MAXIMUM_ALLOWED
         request['DomainId'].fromCanonical(SID)
 
-        with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_NO_SUCH_DOMAIN"):
+        with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_NO_SUCH_DOMAIN"):
             dce.request(request)
         
     def test_hSamrOpenDomain(self):
@@ -212,7 +211,7 @@ class SAMRTests(DCERPCTests):
         SID = 'S-1-5-352321536-2562177771-1589929855-2033349547'
         sid = dtypes.RPC_SID()
         sid.fromCanonical(SID)
-        with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_NO_SUCH_DOMAIN"):
+        with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_NO_SUCH_DOMAIN"):
             samr.hSamrOpenDomain(dce, serverHandle=resp['ServerHandle'], domainId=sid)
 
     def test_SamrOpenGroup(self):
@@ -250,13 +249,13 @@ class SAMRTests(DCERPCTests):
         request['DomainHandle'] = domainHandle
         request['DesiredAccess'] = dtypes.MAXIMUM_ALLOWED
         request['AliasId'] = 25
-        with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_NO_SUCH_ALIAS"):
+        with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_NO_SUCH_ALIAS"):
             dce.request(request)
 
     def test_hSamrOpenAlias(self):
         dce, rpc_transport = self.connect()
         domainHandle = self.get_domain_handle(dce)
-        with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_NO_SUCH_ALIAS"):
+        with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_NO_SUCH_ALIAS"):
             samr.hSamrOpenAlias(dce, domainHandle, aliasId=25)
 
     def test_SamrOpenUser(self):
@@ -628,21 +627,21 @@ class SAMRTests(DCERPCTests):
         request['DomainHandle'] = domainHandle
         request['Name'] = self.test_group
         request['DesiredAccess'] = samr.GROUP_ALL_ACCESS | samr.DELETE
-        with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_ACCESS_DENIED"):
             dce.request(request)
 
         request = samr.SamrDeleteGroup()
         request['GroupHandle'] = domainHandle
-        with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_OBJECT_TYPE_MISMATCH"):
+        with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_OBJECT_TYPE_MISMATCH"):
             dce.request(request)
 
     def test_hSamrCreateGroupInDomain_hSamrDeleteGroup(self):
         dce, rpc_transport = self.connect()
         domainHandle = self.get_domain_handle(dce)
-        with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_ACCESS_DENIED"):
+        with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_ACCESS_DENIED"):
             samr.hSamrCreateGroupInDomain(dce, domainHandle, self.test_group, samr.GROUP_ALL_ACCESS | samr.DELETE)
 
-        with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_OBJECT_TYPE_MISMATCH"):
+        with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_OBJECT_TYPE_MISMATCH"):
             samr.hSamrDeleteGroup(dce, domainHandle)
 
     def test_SamrCreateAliasInDomain_SamrDeleteAlias(self):
@@ -757,7 +756,7 @@ class SAMRTests(DCERPCTests):
         resp.dump()
 
         resp['Buffer']['General']['ReplicaSourceNodeName'] = self.test_string
-        with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_INVALID_INFO_CLASS"):
+        with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_INVALID_INFO_CLASS"):
             samr.hSamrSetInformationDomain(dce, domainHandle, resp['Buffer'])
 
         ################################################################################ 
@@ -1198,7 +1197,7 @@ class SAMRTests(DCERPCTests):
                                          samr.USER_INFORMATION_CLASS.UserInternal5InformationNew
                                          ]:
             request['UserInformationClass'] = internal_user_info_class
-            with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_INVALID_INFO_CLASS"):
+            with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_INVALID_INFO_CLASS"):
                 dce.request(request)
 
     def test_hSamrQueryInformationUser2_hSamrSetInformationUser2(self):
@@ -1302,7 +1301,7 @@ class SAMRTests(DCERPCTests):
                                          samr.USER_INFORMATION_CLASS.UserInternal4InformationNew,
                                          samr.USER_INFORMATION_CLASS.UserInternal5InformationNew
                                          ]:
-            with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_INVALID_INFO_CLASS"):
+            with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_INVALID_INFO_CLASS"):
                 samr.hSamrQueryInformationUser2(dce, userHandle, internal_user_info_class)
 
     def test_SamrQueryInformationUser_SamrSetInformationUser(self):
@@ -1378,7 +1377,7 @@ class SAMRTests(DCERPCTests):
                                          samr.USER_INFORMATION_CLASS.UserInternal5InformationNew
                                          ]:
             request['UserInformationClass'] = internal_user_info_class
-            with assertRaisesRegex(self, samr.DCERPCSessionError, "STATUS_INVALID_INFO_CLASS"):
+            with self.assertRaisesRegex(samr.DCERPCSessionError, "STATUS_INVALID_INFO_CLASS"):
                 dce.request(request)
 
     def test_SamrAddMemberToGroup_SamrRemoveMemberFromGroup(self):

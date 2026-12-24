@@ -26,15 +26,8 @@ import sys
 from binascii import hexlify
 from functools import reduce
 
-# Alias function for compatibility with both Python <3.2 `tostring` and `fromstring` methods, and
-# Python >=3.2 `tobytes` and `tostring`
-if sys.version_info[0] >= 3 and sys.version_info[1] >= 2:
-    array_tobytes = lambda array_object: array_object.tobytes()
-    array_frombytes = lambda array_object, bytes: array_object.frombytes(bytes)
-else:
-    array_tobytes = lambda array_object: array_object.tostring()
-    array_frombytes = lambda array_object, bytes: array_object.fromstring(bytes)
-
+array_tobytes = lambda array_object: array_object.tobytes()
+array_frombytes = lambda array_object, bytes: array_object.frombytes(bytes)
 
 """Classes to build network packets programmatically.
 

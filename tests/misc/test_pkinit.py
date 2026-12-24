@@ -15,7 +15,6 @@
 #   The AS exchange is played against a KDC implemented in this file, so both AS
 #   reply key delivery methods are exercised end to end without a domain.
 #
-from __future__ import print_function
 
 import datetime
 import unittest

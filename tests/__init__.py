@@ -12,7 +12,7 @@
 from os import getenv
 from os.path import join
 from binascii import unhexlify
-from six.moves.configparser import ConfigParser
+from configparser import ConfigParser
 
 
 # Module-scope variable to hold remote configuration in case it was set by pytest
