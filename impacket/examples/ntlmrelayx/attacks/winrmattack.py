@@ -17,6 +17,7 @@ import re
 import cmd
 import sys
 import base64
+from html import escape
 from impacket import LOG
 from impacket.examples.ntlmrelayx.attacks import ProtocolAttack
 from impacket.examples.ntlmrelayx.utils.tcpshell import TcpShell
@@ -134,7 +135,7 @@ class WinRMShell(cmd.Cmd):
             </env:Header>
             <env:Body>
                 <rsp:CommandLine>
-                    <rsp:Command>{command}</rsp:Command>
+                    <rsp:Command>{escape(command)}</rsp:Command>
                 </rsp:CommandLine>
             </env:Body>
             </env:Envelope>
