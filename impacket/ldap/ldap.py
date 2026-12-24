@@ -21,6 +21,7 @@
 #
 # ToDo:
 #   [x] Implement Paging Search, especially important for big requests
+#   [x] Implement Range Retrieval of multivalued attributes ([MS-ADTS] 3.1.1.3.1.3.3)
 #
 
 import re
@@ -38,7 +39,7 @@ from pyasn1.type.univ import noValue
 from impacket import LOG
 from impacket.ldap.ldapasn1 import Filter, Control, SimplePagedResultsControl, ResultCode, Scope, DerefAliases, Operation, \
     KNOWN_CONTROLS, CONTROL_PAGEDRESULTS, NOTIFICATION_DISCONNECT, KNOWN_NOTIFICATIONS, BindRequest, SearchRequest, \
-    SearchResultDone, LDAPMessage, AddRequest, ModifyRequest, ModifyDNRequest, DelRequest, ExtendedRequest
+    SearchResultDone, SearchResultEntry, LDAPMessage, AddRequest, ModifyRequest, ModifyDNRequest, DelRequest, ExtendedRequest
 from impacket.ntlm import getNTLMSSPType1, getNTLMSSPType3, VERSION, hmac_md5, NTLMAuthChallenge
 from impacket.spnego import SPNEGO_NegTokenInit, SPNEGO_NegTokenResp, SPNEGOCipher, TypesMech
 
@@ -53,7 +54,7 @@ __all__ = [
     'LDAPConnection', 'LDAPFilterSyntaxError', 'LDAPFilterInvalidException', 'LDAPSessionError', 'LDAPSearchError',
     'Control', 'SimplePagedResultsControl', 'ResultCode', 'Scope', 'DerefAliases', 'Operation',
     'CONTROL_PAGEDRESULTS', 'KNOWN_CONTROLS', 'NOTIFICATION_DISCONNECT', 'KNOWN_NOTIFICATIONS',
-    'escape_filter_chars', 'get_entry_dn', 'get_entry_values', 'get_entry_value', 'load_pkcs12',
+    'escape_filter_chars', 'get_entry_dn', 'get_entry_values', 'get_entry_value', 'load_pkcs12', 'parse_range_option',
 ]
 
 # https://tools.ietf.org/search/rfc4515#section-3
@@ -69,6 +70,12 @@ RE_OPERATOR = re.compile(r'([:<>~]?=)')
 RE_ATTRIBUTE = re.compile(r'^%s$' % ATTRIBUTE, re.I)
 RE_EX_ATTRIBUTE_1 = re.compile(r'^%s%s?%s?$' % (ATTRIBUTE, DN, MATCHING_RULE), re.I)
 RE_EX_ATTRIBUTE_2 = re.compile(r'^(){0}%s?%s$' % (DN, MATCHING_RULE), re.I)
+
+# [MS-ADTS] 3.1.1.3.1.3.3 Range Retrieval of Attribute Values: "range=low-high", high can be "*"
+RE_RANGE_OPTION = re.compile(r'^range=(\d+)-(\d+|\*)$', re.I)
+
+# LDAP_SERVER_DIRSYNC_OID: DirSync answers carry range options that are not range retrieval (e.g. "member;range=1-1")
+CONTROL_DIRSYNC = '1.2.840.113556.1.4.841'
 
 # LDAP modify operations
 MODIFY_ADD = 0
@@ -104,6 +111,21 @@ def get_entry_value(entry, attribute_name):
     """Return the first value for the named attribute, or None."""
     values = get_entry_values(entry, attribute_name)
     return values[0] if values else None
+
+
+def parse_range_option(attributeType):
+    """
+    Split an attribute description holding a range option, e.g. 'member;range=0-1499', into
+    (description without the range option, low, high). high is None when the server returned '*'.
+    Returns None when the description has no range option.
+    """
+    options = str(attributeType).split(';')
+    for i in range(1, len(options)):
+        match = RE_RANGE_OPTION.match(options[i])
+        if match is not None:
+            low, high = match.groups()
+            return ';'.join(options[:i] + options[i + 1:]), int(low), None if high == '*' else int(high)
+    return None
 
 
 def certificate_file_type(path):
@@ -705,7 +727,17 @@ class LDAPConnection:
 
     #  searchFilter expects a string (not bytes), otherwise it will raise an exception
     def search(self, searchBase=None, scope=None, derefAliases=None, sizeLimit=0, timeLimit=0, typesOnly=False,
-               searchFilter='(objectClass=*)', attributes=None, searchControls=None, perRecordCallback=None):
+               searchFilter='(objectClass=*)', attributes=None, searchControls=None, perRecordCallback=None,
+               rangeRetrieval=True):
+        """
+        Search the directory and return the matching entries (or hand them to perRecordCallback).
+
+        When a multivalued attribute has more values than the server returns at once (MaxValRange, 1500 by
+        default on Active Directory), the server answers with a 'name;range=0-1499' attribute. With
+        rangeRetrieval set (the default), the remaining values are fetched and the entry carries the complete
+        set under the plain attribute name. Attributes requested with an explicit range option are returned
+        as the server sent them. Set rangeRetrieval=False to get the raw server answer.
+        """
 
         if not isinstance(searchFilter, six.text_type):
             raise LDAPFilterInvalidException("searchFilter must be %s, got %s" % (six.text_type, type(searchFilter)))
@@ -729,6 +761,9 @@ class LDAPConnection:
         searchRequest['filter'] = self._parseFilter(searchFilter)
         searchRequest['attributes'].setComponents(*attributes)
 
+        rangeRetrieval = rangeRetrieval and not typesOnly and not any(
+            str(control['controlType']) == CONTROL_DIRSYNC for control in searchControls or [])
+
         done = False
         answers = []
         # We keep asking records until we get a SearchResultDone packet and all controls are handled
@@ -747,12 +782,105 @@ class LDAPConnection:
                             answers=answers
                         )
                 else:
+                    if rangeRetrieval and searchResult.isSameTypeWith(SearchResultEntry()):
+                        self._retrieveRangedAttributes(searchResult, attributes, searchControls)
                     if perRecordCallback is None:
                         answers.append(searchResult)
                     else:
                         perRecordCallback(searchResult)
 
         return answers
+
+    def _retrieveRangedAttributes(self, entry, requestedAttributes, searchControls):
+        """
+        [MS-ADTS] 3.1.1.3.1.3.3: if an attribute has too many values to be returned at once, the server returns
+        the attribute without values plus 'name;range=0-high' holding the first values. Fetch the rest with
+        base searches on the entry and merge them under the plain attribute name. The entry is left as the
+        server sent it if the follow-up answers do not line up.
+        """
+        explicitRanges = set()
+        for attribute in requestedAttributes:
+            parsed = parse_range_option(attribute)
+            if parsed is not None:
+                explicitRanges.add(parsed[0].lower())
+
+        dn = str(entry['objectName'])
+        # With the extended DN control the name is '<GUID=...>;<SID=...>;dn'. Active Directory rejects that as a
+        # search base (invalidDNSyntax) but takes '<GUID=...>' on its own ([MS-ADTS] 3.1.1.3.1.2.4)
+        if dn.startswith('<GUID='):
+            dn = dn.split(';', 1)[0]
+
+        merged = {}
+        for attribute in entry['attributes']:
+            parsed = parse_range_option(attribute['type'])
+            if parsed is None:
+                continue
+            name, low, high = parsed
+            # Only a first chunk the server cut short on its own; leave alone what the caller asked for
+            if low != 0 or name.lower() in explicitRanges or name.lower() in merged:
+                continue
+            values = list(attribute['vals'])
+            if high is not None:
+                if high - low + 1 != len(values):
+                    continue
+                remaining = self._retrieveRemainingValues(dn, name, high, searchControls)
+                if remaining is None:
+                    continue
+                values.extend(remaining)
+            merged[name.lower()] = (name, values)
+
+        if not merged:
+            return
+
+        # Put the values in the ranged attribute, renamed, and drop the empty attribute the server sent alongside
+        attributes = entry['attributes'].clone()
+        for attribute in entry['attributes']:
+            parsed = parse_range_option(attribute['type'])
+            if parsed is not None and parsed[1] == 0 and parsed[0].lower() in merged:
+                name, values = merged[parsed[0].lower()]
+                attribute['type'] = name
+                for value in values[len(attribute['vals']):]:
+                    attribute['vals'].setComponentByPosition(len(attribute['vals']), value)
+            elif parsed is None and str(attribute['type']).lower() in merged and len(attribute['vals']) == 0:
+                continue
+            attributes.setComponentByPosition(len(attributes), attribute)
+        entry['attributes'] = attributes
+
+    def _retrieveRemainingValues(self, dn, name, high, searchControls):
+        """
+        Return the values of attribute name on dn from index high + 1 to the last one, asking 'name;range=low-*'
+        until the server answers with high '*'. Returns None if an answer is missing or inconsistent.
+        """
+        # The paged results cookie belongs to the outer search; other controls (e.g. extended DN) still apply
+        controls = [control for control in searchControls or []
+                    if str(control['controlType']) != CONTROL_PAGEDRESULTS] or None
+        values = []
+        while high is not None:
+            low = high + 1
+            try:
+                answers = self.search(searchBase=dn, scope=Scope('baseObject'), searchFilter='(objectClass=*)',
+                                      attributes=['%s;range=%d-*' % (name, low)], searchControls=controls,
+                                      rangeRetrieval=False)
+            except LDAPSearchError as e:
+                LOG.warning('Could not retrieve %s values from %d on for %s: %s' % (name, low, dn, e))
+                return None
+
+            chunk = None
+            for answer in answers:
+                if not answer.isSameTypeWith(SearchResultEntry()):
+                    continue
+                for attribute in answer['attributes']:
+                    parsed = parse_range_option(attribute['type'])
+                    if parsed is not None and parsed[0].lower() == name.lower() and parsed[1] == low:
+                        chunk, high = list(attribute['vals']), parsed[2]
+
+            # A chunk that is not '*' has to hold high - low + 1 values, at least one, so every round makes progress
+            if chunk is None or (high is not None and (high < low or high - low + 1 != len(chunk))):
+                LOG.warning('Unexpected range retrieval answer for %s values from %d on for %s, '
+                            'leaving the attribute as the server returned it' % (name, low, dn))
+                return None
+            values.extend(chunk)
+        return values
 
     def _handleControls(self, requestControls, responseControls):
         done = True
