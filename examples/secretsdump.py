@@ -114,6 +114,7 @@ class DumpSecrets:
         self.__skipUser = options.skip_user
         self.__pwdLastSet = options.pwd_last_set
         self.__printUserStatus = options.user_status
+        self.__securityQuestions = options.security_questions
         self.__resumeFileName = options.resumefile
         self.__canProcessSAMLSA = True
         self.__kdcHost = options.dc_ip
@@ -283,7 +284,8 @@ class DumpSecrets:
                                 SAMFileName = self.__samHive
                             self.__SAMHashes = SAMHashes(SAMFileName, bootKey, isRemote=self.__isRemote,
                                                          history=self.__history, printUserStatus=self.__printUserStatus,
-                                                         pwdLastSet=self.__pwdLastSet, mode='rb')
+                                                         pwdLastSet=self.__pwdLastSet, mode='rb',
+                                                         securityQuestions=self.__securityQuestions)
                             self.__SAMHashes.dump()
                             if self.__outputFileName is not None:
                                 self.__SAMHashes.export(self.__outputFileName)
@@ -470,6 +472,8 @@ if __name__ == '__main__':
                        help='Display whether or not the user is disabled')
     group.add_argument('-history', action='store_true',
                        help='Dump password history (NTDS and SAM hashes), LSA secrets OldVal, and previous trust keys')
+    group.add_argument('-security-questions', action='store_true', default=False,
+                       help='Dump local-account security questions and their cleartext answers')
 
     group = parser.add_argument_group('authentication')
     group.add_argument('-hashes', action="store", metavar="LMHASH:NTHASH", help='NTLM hashes, format is LMHASH:NTHASH')

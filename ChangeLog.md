@@ -15,6 +15,9 @@ https://github.com/fortra/impacket/commits/master
     * [atexec.py](examples/atexec.py):
         * Added mutually exclusive `-author-log` and `-overflow` options to poison or overflow the Task Scheduler Security Event 4698 Author field via task XML RegistrationInfo.
 
+    * [secretsdump.py](examples/secretsdump.py):
+        * Added `-security-questions` to dump local-account security questions and their cleartext answers from the SAM `ResetData` value, where recent Windows builds store them instead of the `L$_SQSA_` LSA secret. Opt-in; default output is unchanged.
+
 ## Impacket v0.13.1 (May 2026):
 
 1. Library improvements
