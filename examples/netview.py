@@ -378,7 +378,7 @@ class USERENUM:
                 self.__targets[target]['WKST'] = None
                 self.__maxConnections += 1
                 return
-            elif str(e).upper().find('ACCESS_DENIED'):
+            elif str(e).upper().find('ACCESS_DENIED') >= 0:
                 # We're not admin, bye
                 dce.disconnect()
                 self.__maxConnections += 1
