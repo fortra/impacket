@@ -544,8 +544,6 @@ class DumpNtlm:
             print("[+] Prefered Dialect: SMB 3.0")
         elif dialect == SMB2_DIALECT_302:
             print("[+] Prefered Dialect: SMB 3.0.2")
-        elif dialect == SMB2_DIALECT_302:
-            print("[+] Prefered Dialect: SMB 3.0.2")
         elif dialect == SMB2_DIALECT_311:
             print("[+] Prefered Dialect: SMB 3.1.1")
         elif type(dialect) is str:
