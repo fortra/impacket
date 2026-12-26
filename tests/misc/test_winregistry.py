@@ -15,9 +15,10 @@ import unittest
 from contextlib import closing, redirect_stdout
 from io import StringIO, UnsupportedOperation
 from pathlib import Path
+from struct import pack
 from tempfile import TemporaryDirectory
 
-from impacket.winregistry import REG_BINARY, REG_MULTISZ, exportRegistryParser, format_multi_sz, get_registry_parser, saveRegistryParser
+from impacket.winregistry import REG_BINARY, REG_MULTISZ, ROOT_KEY, exportRegistryParser, format_multi_sz, get_registry_parser, saveRegistryParser
 
 
 class BinaryHiveAccessTests(unittest.TestCase):
@@ -50,6 +51,94 @@ class BinaryHiveAccessTests(unittest.TestCase):
                     self.assertEqual(registry.setValue(r'\Demo', value), (REG_BINARY, len(value)))
                 with closing(get_registry_parser(self.hive, mode='rb')) as registry:
                     self.assertEqual(registry.getValue(r'\Demo'), (REG_BINARY, value))
+
+
+class SubKeyListTests(unittest.TestCase):
+    """Subkeys can be listed by an lf, lh or li record, or by an ri record that points to several of those."""
+
+    NAMES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo']
+
+    @staticmethod
+    def build_hive(magic, parts):
+        """Synthetic hive where the root has a subkey per name in parts, and each of those has a subkey 'Child'.
+
+        :param bytes magic: Type of the records that list the subkeys (lf, lh or li)
+        :param list parts: Names in each record. If there is more than one record, an ri points to them
+        """
+        cells = b''
+
+        def add(data):
+            nonlocal cells
+            data += b'\0' * (-(len(data) + 4) % 8)
+            offset = 0x20 + len(cells)
+            cells += pack('<l', -(len(data) + 4)) + data
+            return offset
+
+        def add_key(name, subkeys=0, subkeys_offset=-1, flags=0x20):
+            return add(pack('<2sHQLlLLlLLlll20sHH', b'nk', flags, 0, 0, 0, subkeys, 0, subkeys_offset, 0, 0, -1, -1, -1,
+                            b'', len(name), 0) + name.encode())
+
+        def add_list(magic, names, offsets):
+            records = b''
+            for name, offset in zip(names, offsets):
+                records += pack('<L', offset)
+                if magic == b'lf':
+                    records += pack('4s', name[:4].encode())
+                elif magic == b'lh':
+                    name_hash = 0
+                    for char in name.upper():
+                        name_hash = (name_hash * 37 + ord(char)) & 0xffffffff
+                    records += pack('<L', name_hash)
+            return add(pack('<2sH', magic, len(offsets)) + records)
+
+        lists = []
+        for names in parts:
+            keys = [add_key(name, 1, add_list(magic, ['Child'], [add_key('Child')])) for name in names]
+            lists.append(add_list(magic, names, keys))
+        subkeys_offset = lists[0] if len(lists) == 1 else add_list(b'ri', parts, lists)
+        add_key('Root', sum(map(len, parts)), subkeys_offset, ROOT_KEY)
+
+        size = -(-(0x20 + len(cells)) // 4096) * 4096
+        free = size - 0x20 - len(cells)
+        if free:
+            cells += pack('<L', free) + b'\0' * (free - 4)
+        header = pack('<4sLLQLLLLLL', b'regf', 1, 1, 0, 1, 5 if magic == b'lh' else 3, 0, 1, 0x20, size)
+        return header.ljust(4096, b'\0') + pack('<4sLL', b'hbin', 0, size).ljust(0x20, b'\0') + cells
+
+    def for_each_hive(self, check):
+        with TemporaryDirectory() as directory:
+            for magic in (b'lf', b'lh', b'li'):
+                for parts in ([self.NAMES], [self.NAMES[:2], self.NAMES[2:4], self.NAMES[4:]]):
+                    with self.subTest(magic=magic, lists=len(parts)):
+                        hive = Path(directory) / 'test.hive'
+                        hive.write_bytes(self.build_hive(magic, parts))
+                        with closing(saveRegistryParser(hive, mode='rb')) as registry:
+                            check(registry)
+
+    def test_enum_key(self):
+        def check(registry):
+            self.assertEqual(registry.enumKey(registry.rootKey), self.NAMES)
+
+        self.for_each_hive(check)
+
+    def test_find_key(self):
+        def check(registry):
+            for name in self.NAMES:
+                self.assertEqual(registry.findKey(name)['KeyName'], name.encode())
+                self.assertEqual(registry.findKey('\\%s\\Child' % name)['KeyName'], b'Child')
+            self.assertIsNone(registry.findKey('Missing'))
+            self.assertIsNone(registry.findKey('Alpha\\Missing'))
+
+        self.for_each_hive(check)
+
+    def test_walk(self):
+        def check(registry):
+            output = StringIO()
+            with redirect_stdout(output):
+                registry.walk('\\')
+            self.assertEqual(output.getvalue(), ''.join('%s\n  Child\n' % name for name in self.NAMES))
+
+        self.for_each_hive(check)
 
 
 class WinRegistryTests(unittest.TestCase):
