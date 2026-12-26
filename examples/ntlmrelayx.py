@@ -207,7 +207,7 @@ def start_servers(options, threads):
         c.setSMBChallenge(options.ntlmchallenge)
         c.setSMBRPCAttack(options.rpc_attack)
         c.setInterfaceIp(options.interface_ip)
-        c.setExploitOptions(options.remove_mic, options.remove_target, options.remove_sign_seal)
+        c.setExploitOptions(options.remove_mic, options.remove_target, options.remove_sign_seal, options.remove_ess)
         c.setReauthBypassOptions(options.reauth_bypass, options.reauth_bypass_hashes)
         c.setWebDAVOptions(options.serve_image)
         c.setIsADCSAttack(options.adcs)
@@ -341,7 +341,10 @@ if __name__ == '__main__':
                                                        'again with -codec and the corresponding codec ' % sys.getdefaultencoding())
     parser.add_argument('-smb2support', action="store_true", default=False, help='SMB2 Support')
     parser.add_argument('-ntlmchallenge', action="store", default=None, help='Specifies the NTLM server challenge used by the '
-                                                                             'SMB Server (16 hex bytes long. eg: 1122334455667788)')
+                                                                             'SMB Server (16 hex bytes long. eg: 1122334455667788). '
+                                                                             'Only takes effect when ntlmrelayx itself answers as the SMB server '
+                                                                             '(no live relay target); a relayed session always echoes the real '
+                                                                             'target challenge and ignores this option.')
     parser.add_argument('-socks', action='store_true', default=False,
                         help='Launch a SOCKS proxy for the connection relayed')
     parser.add_argument('-socks-address', default='127.0.0.1', help='SOCKS5 server address (also used for HTTP API)')
@@ -354,6 +357,10 @@ if __name__ == '__main__':
     parser.add_argument('-6','--ipv6', action='store_true',help='Listen on IPv6')
     parser.add_argument('--remove-mic', action='store_true',help='Remove MIC (exploit CVE-2019-1040)')
     parser.add_argument('--remove-sign-seal', action='store_true', help='Remove SIGN/SEAL-related NTLM negotiate flags (exploit CVE-2025-33073)')
+    parser.add_argument('--remove-ess', action='store_true', help='Strip Extended Session Security from the relayed NTLM negotiate, '
+                                                                   'forcing plain NTLMv1 so a captured NetNTLMv1 response stays crackable '
+                                                                   '(e.g. with Responder --disable-ess or NTLMRain). The target may still '
+                                                                   'require NTLMv2/ESS and refuse the connection.')
     parser.add_argument('--serve-image', action='store',help='local path of the image that will we returned to clients')
     parser.add_argument('-c', action='store', type=str, required=False, metavar = 'COMMAND', help='Command to execute on '
                         'target system (for SMB and RPC). If not specified for SMB, SAM hashes will be dumped; '
