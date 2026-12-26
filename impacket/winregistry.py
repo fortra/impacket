@@ -17,9 +17,7 @@
 # Reference:
 #   Data taken from https://bazaar.launchpad.net/~guadalinex-members/dumphive/trunk/view/head:/winreg.txt
 #   http://sentinelchicken.com/data/TheWindowsNTRegistryFileFormat.pdf
-#
-# ToDo:
-#   [ ] Parse li records, probable the same as the ri but couldn't find any to probe
+#   https://github.com/msuhanov/regf/blob/master/Windows%20registry%20file%20format%20specification.md
 #
 
 import sys
@@ -138,6 +136,13 @@ class REG_LH(Structure):
         ('HashRecords',':'),
     )
 
+class REG_LI(Structure):
+    structure = (
+        ('Magic','"li'),
+        ('NumKeys','<H=0'),
+        ('HashRecords',':'),
+    )
+
 class REG_RI(Structure):
     structure = (
         ('Magic','"ri'),
@@ -166,6 +171,7 @@ StructMappings = {b'nk': REG_NK,
                   b'vk': REG_VK,
                   b'lf': REG_LF,
                   b'lh': REG_LH,
+                  b'li': REG_LI,
                   b'ri': REG_RI,
                   b'sk': REG_SK,
                  }
@@ -346,11 +352,11 @@ class saveRegistryParser(Registry):
             hashRec = REG_HASH(hashData)
             if unpack('<L',hashRec['KeyName'])[0] == self.__getLhHash(key):
                 return hashRec['OffsetNk']
-        elif magic == 'ri':
-            # Special case here, don't know exactly why, an ri pointing to a NK :-o
-            offset = unpack('<L', hashData[:4])[0]
+        elif magic == 'li':
+            # li records have no hash, so the name has to be read from the NK
+            offset = unpack('<L', hashData)[0]
             nk = self.__getBlock(offset)
-            if nk['KeyName'] == key:
+            if nk['KeyName'] == key.encode('utf-8'):
                 return offset
         else:
             LOG.critical("UNKNOWN Magic %s" % magic)
@@ -358,81 +364,53 @@ class saveRegistryParser(Registry):
 
         return None
 
-    def __findSubKey(self, parentKey, subKey):
+    def __getSubKeyRecords(self, parentKey):
+        # Yields (magic, record) for each subkey of parentKey, record starts with the offset of its NK
         # Keys without subkeys have OffsetSubKeyLf set to -1 (0xffffffff)
         if parentKey['NumSubKeys'] == 0 or parentKey['OffsetSubKeyLf'] < 0:
-            return None
-        lf = self.__getBlock(parentKey['OffsetSubKeyLf'])
-        if lf is not None:
-            data = lf['HashRecords']
-            # Let's search the hash records for the name
-            if lf['Magic'] == 'ri':
-                # ri points to lf/lh records, so we must parse them before
-                records = b''
-                for i in range(lf['NumKeys']):
-                    offset = unpack('<L', data[:4])[0]
-                    l = self.__getBlock(offset)
-                    records = records + l['HashRecords'][:l['NumKeys']*8]
-                    data = data[4:]
-                data = records
+            return
 
-            #for record in range(lf['NumKeys']):
-            for record in range(parentKey['NumSubKeys']):
-                hashRec = data[:8]
-                res = self.__compareHash(lf['Magic'], hashRec, subKey)
-                if res is not None:
-                    # We have a match, now let's check the whole record
-                    nk = self.__getBlock(res)
-                    if nk['KeyName'].decode('utf-8') == subKey:
-                        return nk
-                data = data[8:]
+        block = self.__getBlock(parentKey['OffsetSubKeyLf'])
+        if block['Magic'] == 'ri':
+            # Long lists of subkeys are split, ri points to the lf/lh/li records with the parts
+            offsets = unpack('<%dL' % block['NumKeys'], block['HashRecords'][:block['NumKeys']*4])
+            blocks = (self.__getBlock(offset) for offset in offsets)
+        else:
+            blocks = (block,)
+
+        for block in blocks:
+            # lf/lh records also have a hash of the subkey name, li ones are only the offset
+            size = 4 if block['Magic'] == 'li' else 8
+            for i in range(block['NumKeys']):
+                yield block['Magic'], block['HashRecords'][i*size:(i+1)*size]
+
+    def __findSubKey(self, parentKey, subKey):
+        # Let's search the hash records for the name
+        for magic, hashRec in self.__getSubKeyRecords(parentKey):
+            res = self.__compareHash(magic, hashRec, subKey)
+            if res is not None:
+                # We have a match, now let's check the whole record
+                nk = self.__getBlock(res)
+                if nk['KeyName'].decode('utf-8') == subKey:
+                    return nk
 
         return None
 
-    def __walkSubNodes(self, rec):
-        nk = self.__getBlock(rec['OffsetNk'])
-        if isinstance(nk, REG_NK):
-            print("%s%s" % (self.indent, nk['KeyName'].decode('utf-8')))
+    def __walkSubNodes(self, nk):
+        for _, record in self.__getSubKeyRecords(nk):
+            subKey = self.__getBlock(unpack('<L', record[:4])[0])
+            print("%s%s" % (self.indent, subKey['KeyName'].decode('utf-8')))
             self.indent += '  '
-            if nk['OffsetSubKeyLf'] < 0:
-                self.indent = self.indent[:-2]
-                return
-            lf = self.__getBlock(nk['OffsetSubKeyLf'])
-        else:
-            lf = nk
-
-        data = lf['HashRecords']
-
-        if lf['Magic'] == 'ri':
-            # ri points to lf/lh records, so we must parse them before
-            records = ''
-            for i in range(lf['NumKeys']):
-                offset = unpack('<L', data[:4])[0]
-                l = self.__getBlock(offset)
-                records = records + l['HashRecords'][:l['NumKeys']*8]
-                data = data[4:]
-            data = records
-
-        for key in range(lf['NumKeys']):
-            hashRec = REG_HASH(data[:8])
-            self.__walkSubNodes(hashRec)
-            data = data[8:]
-
-        if isinstance(nk, REG_NK):
+            self.__walkSubNodes(subKey)
             self.indent = self.indent[:-2]
 
     def walk(self, parentKey):
         key = self.findKey(parentKey)
 
-        if key is None or key['OffsetSubKeyLf'] < 0:
+        if key is None:
             return
 
-        lf = self.__getBlock(key['OffsetSubKeyLf'])
-        data = lf['HashRecords']
-        for record in range(lf['NumKeys']):
-            hashRec = REG_HASH(data[:8])
-            self.__walkSubNodes(hashRec)
-            data = data[8:]
+        self.__walkSubNodes(key)
 
     def findKey(self, key):
         # Let's strip '\' from the beginning, except for the case of
@@ -487,25 +465,9 @@ class saveRegistryParser(Registry):
         res = []
         # If we're here.. we have a valid NK record for the key
         # Now let's searcht the subkeys
-        if parentKey['NumSubKeys'] > 0:
-            lf = self.__getBlock(parentKey['OffsetSubKeyLf'])
-            data = lf['HashRecords']
-
-            if lf['Magic'] == 'ri':
-                # ri points to lf/lh records, so we must parse them before
-                records = ''
-                for i in range(lf['NumKeys']):
-                    offset = unpack('<L', data[:4])[0]
-                    l = self.__getBlock(offset)
-                    records = records + l['HashRecords'][:l['NumKeys']*8]
-                    data = data[4:]
-                data = records
-
-            for i in range(parentKey['NumSubKeys']):
-                hashRec = REG_HASH(data[:8])
-                nk = self.__getBlock(hashRec['OffsetNk'])
-                data = data[8:]
-                res.append('%s'%nk['KeyName'].decode('utf-8'))
+        for _, record in self.__getSubKeyRecords(parentKey):
+            nk = self.__getBlock(unpack('<L', record[:4])[0])
+            res.append('%s'%nk['KeyName'].decode('utf-8'))
         return res
 
     def enumValues(self,key):
