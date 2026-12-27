@@ -14,6 +14,8 @@ https://github.com/fortra/impacket/commits/master
 
     * [atexec.py](examples/atexec.py):
         * Added mutually exclusive `-author-log` and `-overflow` options to poison or overflow the Task Scheduler Security Event 4698 Author field via task XML RegistrationInfo.
+    * [ticketer.py](examples/ticketer.py):
+        * Moved the `TICKETER` class to `impacket/examples/ticketer.py` so it can be imported by other tools (`from impacket.examples.ticketer import TICKETER`). Keytab loading no longer depends on the script's global `options`.
 
 ## Impacket v0.13.1 (May 2026):
 
