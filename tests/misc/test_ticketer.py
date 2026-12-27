@@ -17,12 +17,13 @@ import unittest
 from unittest import mock
 from types import SimpleNamespace
 
-from examples.ticketer import TICKETER
+from impacket.examples.ticketer import TICKETER
 from pyasn1.codec.der import encoder
 from pyasn1.type.univ import noValue
 
 from impacket.krb5.asn1 import EncASRepPart, EncTGSRepPart, EncTicketPart
 from impacket.krb5.constants import EncryptionTypes, PrincipalNameType, TicketFlags, encodeFlags
+from impacket.krb5.crypto import Enctype
 from impacket.krb5.types import KerberosTime
 
 
@@ -101,7 +102,7 @@ class TicketerTests(unittest.TestCase):
         fakeCipher = FakeCipher(self.build_encoded_reply_part(EncASRepPart))
 
         with mock.patch.dict(
-            'examples.ticketer._enctype_table',
+            'impacket.examples.ticketer._enctype_table',
             {EncryptionTypes.aes256_cts_hmac_sha1_96.value: fakeCipher},
             clear=False,
         ):
@@ -133,7 +134,7 @@ class TicketerTests(unittest.TestCase):
         fakeCipher = FakeCipher(self.build_encoded_reply_part(EncTGSRepPart))
 
         with mock.patch.dict(
-            'examples.ticketer._enctype_table',
+            'impacket.examples.ticketer._enctype_table',
             {EncryptionTypes.aes256_cts_hmac_sha1_96.value: fakeCipher},
             clear=False,
         ):
@@ -167,7 +168,7 @@ class TicketerTests(unittest.TestCase):
         ))
 
         with mock.patch.dict(
-            'examples.ticketer._enctype_table',
+            'impacket.examples.ticketer._enctype_table',
             {EncryptionTypes.aes256_cts_hmac_sha1_96.value: fakeCipher},
             clear=False,
         ):
@@ -193,8 +194,8 @@ class TicketerTests(unittest.TestCase):
         ticketer = TICKETER('baduser', 'Password123!', 'a.local', options)
         expectedTimes = {'marker': 'times'}
 
-        with mock.patch('examples.ticketer.getKerberosTGT', return_value=(b'tgt-bytes', object(), b'reply-key', b'session-key')):
-            with mock.patch('examples.ticketer.decoder.decode', return_value=[templateReply]):
+        with mock.patch('impacket.examples.ticketer.getKerberosTGT', return_value=(b'tgt-bytes', object(), b'reply-key', b'session-key')):
+            with mock.patch('impacket.examples.ticketer.decoder.decode', return_value=[templateReply]):
                 with mock.patch.object(TICKETER, '_extract_reply_ticket_times', return_value=expectedTimes) as extractMock:
                     ticketer.createBasicTicket()
 
@@ -238,6 +239,20 @@ class TicketerTests(unittest.TestCase):
         self.assertEqual(str(encRepPart['starttime']), '20260428232532Z')
         self.assertEqual(str(encRepPart['endtime']), '20260429092532Z')
         self.assertEqual(str(encRepPart['renew-till']), '20260429232504Z')
+
+    def test_loadKeysFromKeytab_sets_key_on_options(self):
+        keyblock = mock.MagicMock()
+        keyblock.__getitem__.return_value = Enctype.AES256
+        keyblock.hexlifiedValue.return_value = b'b' * 64
+        keytab = mock.Mock()
+        keytab.getKey.return_value = keyblock
+        options = self.build_options(spn='cifs/server.a.local', keytab='service.keytab', aesKey=None)
+
+        with mock.patch('impacket.examples.ticketer.Keytab.loadFile', return_value=keytab):
+            TICKETER('baduser', None, 'a.local', options)
+
+        keytab.getKey.assert_called_once_with('cifs/server.a.local@a.local')
+        self.assertEqual(options.aesKey, b'b' * 64)
 
 
 if __name__ == "__main__":
