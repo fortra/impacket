@@ -69,14 +69,22 @@ class IP6_Extension_Header(Header):
                 remaining_bytes -= 1
                 buffer = buffer[1:]
             else:
-                # PadN
-                # From RFC 2460: For N octets of padding, the Opt Data Len
-                # field contains the value N-2, and the Option Data consists
-                # of N-2 zero-valued octets.
+                if remaining_bytes < 2 or buffer[1] + 2 > remaining_bytes:
+                    raise ImpactPacketException("Extension header option exceeds the header length")
+
                 option_length = buffer[1]
                 option_length += 2
-                
-                self._option_list.append(Option_PADN(option_length))
+
+                if option_type == Option_PADN.OPTION_TYPE_VALUE:
+                    # PadN
+                    # From RFC 2460: For N octets of padding, the Opt Data Len
+                    # field contains the value N-2, and the Option Data consists
+                    # of N-2 zero-valued octets.
+                    option = Option_PADN(option_length)
+                else:
+                    option = Extension_Option(option_type, option_length)
+                    option.set_data(buffer[2:option_length])
+                self._option_list.append(option)
 
                 remaining_bytes -= option_length
                 buffer = buffer[option_length:]
@@ -137,6 +145,10 @@ class IP6_Extension_Header(Header):
     def get_options(self):
         return self._option_list
 
+    def get_variable_data(self):
+        # What follows the fixed fields of the header
+        return b''.join(option.get_buffer_as_string() for option in self._option_list)
+
     def get_packet(self):
         data = self.get_data_as_string()
 
@@ -144,10 +156,8 @@ class IP6_Extension_Header(Header):
         self.set_header_extension_length(self.get_header_size() // 8 - 1)
 
         # Build the entire extension header packet
-        header_bytes = self.get_buffer_as_string()
-        for option in self._option_list:
-            header_bytes += option.get_buffer_as_string()
-        
+        header_bytes = self.get_buffer_as_string() + self.get_variable_data()
+
         if data:
             return header_bytes + data
         else:
@@ -164,8 +174,9 @@ class IP6_Extension_Header(Header):
         return self.parent().get_pseudo_header()
 
 class Extension_Option(PacketBuffer):
-    MAX_OPTION_LEN  = 256
+    MAX_OPTION_LEN  = 257   # Type and length bytes, and up to 255 bytes of data
     OPTION_TYPE_VALUE = -1
+    OPTION_DESCRIPTION = "Unknown Option"
 
     def __init__(self, option_type, size):
         if size > Extension_Option.MAX_OPTION_LEN:
@@ -287,7 +298,36 @@ class Routing_Options(IP6_Extension_Header):
     HEADER_TYPE_VALUE = 0x2b
     HEADER_EXTENSION_DESCRIPTION = "Routing Options"
     ROUTING_OPTIONS_HEADER_FIELDS_SIZE = 8
-    
+
+    def __init__(self, buffer = None):
+        self._routing_data = b''
+        IP6_Extension_Header.__init__(self, buffer)
+
+    def load_header(self, buffer):
+        # A routing header holds addresses, or other data depending on the
+        # routing type, where the other extension headers have options.
+        fields_size = self.get_headers_field_size()
+        self.set_bytes_from_string(buffer[:fields_size])
+
+        header_size = (self.get_header_extension_length() + 1) * 8
+        if header_size > len(buffer):
+            raise ImpactPacketException("Cannot load routing data from truncated packet")
+        self._routing_data = bytes(bytearray(buffer[fields_size:header_size]))
+
+    def get_header_size(self):
+        return self.get_headers_field_size() + len(self._routing_data)
+
+    def get_variable_data(self):
+        return self._routing_data
+
+    def get_routing_data(self):
+        return self._routing_data
+
+    def set_routing_data(self, routing_data):
+        if len(routing_data) % 8:
+            raise ImpactPacketException("The size of the routing data must be a multiple of 8 bytes")
+        self._routing_data = bytes(bytearray(routing_data))
+
     def reset(self):
         self.set_next_header(0)
         self.set_header_extension_length(0)
