@@ -12,6 +12,7 @@
 import unittest
 
 from impacket import IP6, ImpactDecoder, IP6_Extension_Headers
+from impacket.ImpactPacket import ImpactPacketException
 
 
 class TestIP6(unittest.TestCase):
@@ -605,6 +606,68 @@ class TestIP6(unittest.TestCase):
         self.assertEqual(header_extension_length, 1, "Simple Hop By Hop Parsing - Incorrect size")
         self.assertEqual(padn_option_type, 1, "Simple Hop By Hop Parsing - Incorrect option type")
         self.assertEqual(padn_option_length, 12, "Simple Hop By Hop Parsing - Incorrect option size")
+
+    def test_decoding_keeps_options(self):
+        # Router Alert (RFC 2711), as sent in every MLD message, then PadN
+        hop_by_hop_binary_packet = b'\x3b\x00\x05\x02\x00\x00\x01\x00'
+
+        parsed_packet = ImpactDecoder.HopByHopDecoder().decode(hop_by_hop_binary_packet)
+        router_alert_option, padn_option = parsed_packet.get_options()
+
+        self.assertEqual(router_alert_option.get_option_type(), 5)
+        self.assertEqual(router_alert_option.get_option_length(), 2)
+        self.assertEqual(padn_option.get_option_type(), 1)
+        self.assertEqual(parsed_packet.get_packet(), hop_by_hop_binary_packet)
+        self.assertIn("Option Type: 5", str(parsed_packet))
+
+    def test_decoding_keeps_option_data(self):
+        # Home Address option (RFC 6275)
+        address = b'\x20\x01\x0d\xb8' + b'\x00' * 11 + b'\x05'
+        destination_options_binary_packet = b'\x3b\x02\x01\x02\x00\x00\xc9\x10' + address
+
+        parsed_packet = ImpactDecoder.DestinationOptionsDecoder().decode(destination_options_binary_packet)
+
+        self.assertEqual(parsed_packet.get_options()[1].get_bytes()[2:].tobytes(), address)
+        self.assertEqual(parsed_packet.get_packet(), destination_options_binary_packet)
+
+    def test_decoding_longest_option(self):
+        hop_by_hop_binary_packet = b'\x3b\x20\x1e\xff' + b'\xaa' * 255 + b'\x01\x03' + b'\x00' * 3
+
+        parsed_packet = ImpactDecoder.HopByHopDecoder().decode(hop_by_hop_binary_packet)
+
+        self.assertEqual(parsed_packet.get_packet(), hop_by_hop_binary_packet)
+
+    def test_decoding_option_longer_than_the_header(self):
+        for options in (b'\x05\x05\x00\x00\x00\x00', b'\x01\x03\x00\x00\x00\x05'):
+            with self.assertRaises(ImpactPacketException):
+                ImpactDecoder.HopByHopDecoder().decode(b'\x3b\x00' + options + b'\x00' * 16)
+
+    def test_decoding_routing_header_with_addresses(self):
+        addresses = b'\xfe\x80' + b'\x00' * 13 + b'\x09' + b'\xfe\x80' + b'\x00' * 13 + b'\x0a'
+        routing_binary_packet = b'\x3b\x04\x00\x01\x00\x00\x00\x00' + addresses
+
+        parsed_packet = ImpactDecoder.RoutingOptionsDecoder().decode(routing_binary_packet)
+
+        self.assertEqual(parsed_packet.get_header_size(), len(routing_binary_packet))
+        self.assertEqual(parsed_packet.get_segments_left(), 1)
+        self.assertEqual(parsed_packet.get_routing_data(), addresses)
+        self.assertEqual(parsed_packet.get_options(), [])
+        self.assertEqual(parsed_packet.get_packet(), routing_binary_packet)
+
+        with self.assertRaises(ImpactPacketException):
+            ImpactDecoder.RoutingOptionsDecoder().decode(routing_binary_packet[:-1])
+
+    def test_create_routing_header_with_address(self):
+        address = b'\xfe\x80' + b'\x00' * 13 + b'\x09'
+
+        routing_options = IP6_Extension_Headers.Routing_Options()
+        routing_options.set_next_header(59)
+        routing_options.set_segments_left(1)
+        routing_options.set_routing_data(address)
+
+        self.assertEqual(routing_options.get_packet(), b'\x3b\x02\x00\x01\x00\x00\x00\x00' + address)
+        with self.assertRaises(ImpactPacketException):
+            routing_options.set_routing_data(address[:-1])
 
 
 if __name__ == '__main__':
