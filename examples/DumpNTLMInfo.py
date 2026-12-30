@@ -14,9 +14,9 @@
 #   For SMB protocols (1/2/3), it's easy to use SMBConnection class (thanks to @agsolino), 
 #   but since negotiate response is not available in original classes, 
 #   we made out custom classes based on them.
-#   The usefull information in negotiate response are "Dialect Version", "Signing Options",
+#   The useful information in negotiate response are "Dialect Version", "Signing Options",
 #   "Maximum bytes allowed per smb request" and "Servers time information".
-#   The point is sometimes server dosn't include "boot time" in response. But we show it,
+#   The point is sometimes server doesn't include "boot time" in response. But we show it,
 #   when available, in this script.
 # 
 #   It's very easy to use:
@@ -498,7 +498,7 @@ class DumpNtlm:
         rpc = RPC(self.target)
 
         ntlmChallenge = rpc.GetChallange()
-        self.DisplayChallangeInfo(ntlmChallenge)
+        self.DisplayChallengeInfo(ntlmChallenge)
 
         self.DisplayIo({'MaxReadSize': rpc.MaxTrasmitionSize, 'MaxWriteSize': rpc.MaxTrasmitionSize})
 
@@ -517,7 +517,7 @@ class DumpNtlm:
         self.DisplayTime(negotiation)
 
         ntlmChallenge = connection.GetChallange()
-        self.DisplayChallangeInfo(ntlmChallenge)
+        self.DisplayChallengeInfo(ntlmChallenge)
 
         nullSession = connection.Authenticate()
         self.DisplayNullSession(nullSession)
@@ -537,21 +537,21 @@ class DumpNtlm:
     def DisplayDialect(self, dialect, smb1_enabled):
         print("[+] SMBv1 Enabled   : {0}".format(smb1_enabled))
         if dialect == SMB2_DIALECT_002:
-            print("[+] Prefered Dialect: SMB 002")
+            print("[+] Preferred Dialect: SMB 002")
         elif dialect == SMB2_DIALECT_21:
-            print("[+] Prefered Dialect: SMB 2.1")
+            print("[+] Preferred Dialect: SMB 2.1")
         elif dialect == SMB2_DIALECT_30:
-            print("[+] Prefered Dialect: SMB 3.0")
+            print("[+] Preferred Dialect: SMB 3.0")
         elif dialect == SMB2_DIALECT_302:
-            print("[+] Prefered Dialect: SMB 3.0.2")
+            print("[+] Preferred Dialect: SMB 3.0.2")
         elif dialect == SMB2_DIALECT_302:
-            print("[+] Prefered Dialect: SMB 3.0.2")
+            print("[+] Preferred Dialect: SMB 3.0.2")
         elif dialect == SMB2_DIALECT_311:
-            print("[+] Prefered Dialect: SMB 3.1.1")
+            print("[+] Preferred Dialect: SMB 3.1.1")
         elif type(dialect) is str:
-            print("[+] Prefered Dialect: {}".format(dialect)) # SMB1
+            print("[+] Preferred Dialect: {}".format(dialect)) # SMB1
         else:
-            print("[+] Prefered Dialect: 0x{:x}".format(dialect))
+            print("[+] Preferred Dialect: 0x{:x}".format(dialect))
 
 
     def DisplayIo(self, negotiateResponse):
@@ -568,9 +568,9 @@ class DumpNtlm:
             print("[+] Server Up Time  : {}".format(currentTime - bootTime))
 
 
-    def DisplayChallangeInfo(self, challange):
-        if challange['TargetInfoFields_len'] > 0:
-            av_pairs = ntlm.AV_PAIRS(challange['TargetInfoFields'][:challange['TargetInfoFields_len']])
+    def DisplayChallengeInfo(self, challenge):
+        if challenge['TargetInfoFields_len'] > 0:
+            av_pairs = ntlm.AV_PAIRS(challenge['TargetInfoFields'][:challenge['TargetInfoFields_len']])
             if av_pairs[ntlm.NTLMSSP_AV_HOSTNAME] is not None:
                 try:
                     print("[+] Name            : {}".format(av_pairs[ntlm.NTLMSSP_AV_HOSTNAME][1].decode('utf-16le')))
@@ -602,8 +602,8 @@ class DumpNtlm:
             #         print("[+] Time            : {}".format(self.__filetime_to_dt(timelong).astimezone(timezone.utc)))
             #     except:
             #         pass
-            if 'Version' in challange.fields:
-                version = challange['Version']
+            if 'Version' in challenge.fields:
+                version = challenge['Version']
                 if len(version) >= 4:
                     print("[+] OS              : {}".format("Windows NT %d.%d Build %d" % (indexbytes(version,0), indexbytes(version,1), struct.unpack('<H',version[2:4])[0])))
 
