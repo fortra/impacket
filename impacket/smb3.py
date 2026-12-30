@@ -358,6 +358,24 @@ class SMB3:
     def isGuestSession(self):
         return self._Session['SessionFlags'] & SMB2_SESSION_FLAG_IS_GUEST
 
+    def _disableSigningForUnauthenticatedSession(self):
+        # MS-SMB2 3.2.5.3.1: guest and anonymous/null sessions lack a proper
+        # security context for signing (e.g. Samba assigns an all-zero session
+        # key to guest sessions), so SMB 3.1.1's default signing must not be
+        # activated unless the client or server explicitly requires signing.
+        is_null_session = bool(self._Session['SessionFlags'] & SMB2_SESSION_FLAG_IS_NULL)
+        if self._Connection['Dialect'] == SMB2_DIALECT_311:
+            server_requires_signing = bool(
+                self._Connection.get('ServerSecurityMode', 0) & SMB2_NEGOTIATE_SIGNING_REQUIRED
+            )
+        else:
+            server_requires_signing = self._Connection['RequireSigning']
+
+        if (self.isGuestSession() or is_null_session) and not self.RequireMessageSigning and not server_requires_signing:
+            self._Session['SigningRequired'] = False
+            self._Session['SigningActivated'] = False
+            self._Session['SigningKey'] = ''
+
     def setTimeout(self, timeout):
         self._timeout = timeout
 
@@ -817,6 +835,8 @@ class SMB3:
         packetID = self.sendSMB(packet)
         ans = self.recvSMB(packetID)
         if ans.isValidAnswer(STATUS_SUCCESS):
+            sessionSetupResponse = SMB2SessionSetup_Response(ans['Data'])
+            self._Session['SessionFlags']    = sessionSetupResponse['SessionFlags']
             self._Session['SessionID']       = ans['SessionID']
             self._Session['SigningRequired'] = self._Connection['RequireSigning']
             self._Session['UserCredentials'] = (user, password, domain, lmhash, nthash)
@@ -827,7 +847,6 @@ class SMB3:
                 #Lets get the session key in the AP_REP
                 from impacket.krb5.asn1 import AP_REP, EncAPRepPart
                 from impacket.krb5.crypto import Key, _enctype_table
-                smbSessSetupResp = SMB2SessionSetup_Response(ans['Data'])
 
                 #in [KILE] 3.1.1.2:
                 #    The subkey in the EncAPRepPart of the KRB_AP_REP message is used as the session key when
@@ -837,7 +856,7 @@ class SMB3:
                 #    same as the subkey in KRB_AP_REP message; however when AES is used (see [RFC4121]), the
                 #    subkeys are different and the subkey in the KRB_AP_REP is used. (The KRB_AP_REQ message is
                 #    defined in [RFC4120] section 5.5.1).
-                negTokenResp = SPNEGO_NegTokenResp(smbSessSetupResp['Buffer'])
+                negTokenResp = SPNEGO_NegTokenResp(sessionSetupResponse['Buffer'])
 
                 #TODO: Parse ResponseToken as krb5Blob depending on the supported mech indicated in the negTokenResp
                 ap_rep = decoder.decode(negTokenResp['ResponseToken'][16:], asn1Spec=AP_REP())[0]
@@ -863,6 +882,12 @@ class SMB3:
             else:
                 self._Session['SessionKey']  = sessionKey.contents[:16]
 
+            # Do not encrypt anonymous or guest connections
+            if user == '' or self.isGuestSession() or (self._Session['SessionFlags'] & SMB2_SESSION_FLAG_IS_NULL):
+                self._Connection['SupportsEncryption'] = False
+
+            self._disableSigningForUnauthenticatedSession()
+
             if self._Session['SigningRequired'] is True and self._Connection['Dialect'] >= SMB2_DIALECT_30:
                 # If Connection.Dialect is "3.1.1", the case-sensitive ASCII string "SMBSigningKey" as the label;
                 # otherwise, the case - sensitive ASCII string "SMB2AESCMAC" as the label.
@@ -874,10 +899,6 @@ class SMB3:
                 else:
                     self._Session['SigningKey'] = crypto.KDF_CounterMode (self._Session['SessionKey'], b"SMB2AESCMAC\x00",
                                                                           b"SmbSign\x00", 128)
-
-            # Do not encrypt anonymous connections
-            if user == '' or self.isGuestSession():
-                self._Connection['SupportsEncryption'] = False
 
             if self._Session['SigningRequired'] is True:
                 self._Session['SigningActivated'] = True
@@ -1078,31 +1099,33 @@ class SMB3:
             # Let's calculate Key Materials before moving on
             if exportedSessionKey is not None:
                 self._Session['SessionKey']  = exportedSessionKey
-                if self._Session['SigningRequired'] is True and self._Connection['Dialect'] >= SMB2_DIALECT_30:
-                    # If Connection.Dialect is "3.1.1", the case-sensitive ASCII string "SMBSigningKey" as the label;
-                    # otherwise, the case - sensitive ASCII string "SMB2AESCMAC" as the label.
-                    # If Connection.Dialect is "3.1.1", Session.PreauthIntegrityHashValue as the context; otherwise,
-                    # the case-sensitive ASCII string "SmbSign" as context for the algorithm.
-                    if self._Connection['Dialect'] == SMB2_DIALECT_311:
-                        self._Session['SigningKey'] = crypto.KDF_CounterMode (exportedSessionKey,
-                                                                              b"SMBSigningKey\x00",
-                                                                              self._Session['PreauthIntegrityHashValue'],
-                                                                              128)
-                    else:
-                        self._Session['SigningKey'] = crypto.KDF_CounterMode (exportedSessionKey, b"SMB2AESCMAC\x00",
-                                                                              b"SmbSign\x00", 128)
             try:
                 if packet.isValidAnswer(STATUS_SUCCESS):
                     sessionSetupResponse = SMB2SessionSetup_Response(packet['Data'])
                     self._Session['SessionFlags'] = sessionSetupResponse['SessionFlags']
                     self._Session['SessionID']    = packet['SessionID']
 
-                    # Do not encrypt anonymous connections
-                    if user == '' or self.isGuestSession():
+                    # Do not encrypt anonymous or guest connections
+                    if user == '' or self.isGuestSession() or (self._Session['SessionFlags'] & SMB2_SESSION_FLAG_IS_NULL):
                         self._Connection['SupportsEncryption'] = False
+
+                    self._disableSigningForUnauthenticatedSession()
 
                     # Calculate the key derivations for dialect 3.0
                     if self._Session['SigningRequired'] is True:
+                        if exportedSessionKey is not None and self._Connection['Dialect'] >= SMB2_DIALECT_30:
+                            # If Connection.Dialect is "3.1.1", the case-sensitive ASCII string "SMBSigningKey" as the label;
+                            # otherwise, the case - sensitive ASCII string "SMB2AESCMAC" as the label.
+                            # If Connection.Dialect is "3.1.1", Session.PreauthIntegrityHashValue as the context; otherwise,
+                            # the case-sensitive ASCII string "SmbSign" as context for the algorithm.
+                            if self._Connection['Dialect'] == SMB2_DIALECT_311:
+                                self._Session['SigningKey'] = crypto.KDF_CounterMode (exportedSessionKey,
+                                                                                      b"SMBSigningKey\x00",
+                                                                                      self._Session['PreauthIntegrityHashValue'],
+                                                                                      128)
+                            else:
+                                self._Session['SigningKey'] = crypto.KDF_CounterMode (exportedSessionKey, b"SMB2AESCMAC\x00",
+                                                                                      b"SmbSign\x00", 128)
                         self._Session['SigningActivated'] = True
                     if self._Connection['Dialect'] >= SMB2_DIALECT_30 and self._Connection['SupportsEncryption'] is True:
                         # SMB 3.0. Encryption available. Let's enforce it if we have AES CCM available
