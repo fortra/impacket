@@ -333,53 +333,79 @@ class MatchingRuleAssertion(univ.Sequence):
     )
 
 
-class Filter(DefaultSequenceAndSetBaseMixin, univ.Choice):
-    pass
-
-
-Filter.componentType = namedtype.NamedTypes(
-    namedtype.NamedType(
-        'and',
-        univ.SetOf(componentType=Filter()).subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatSimple, 0))
-    ),
-    namedtype.NamedType(
-        'or',
-        univ.SetOf(componentType=Filter()).subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatSimple, 1))
-    ),
-    namedtype.NamedType(
-        'not',
-        univ.SetOf(componentType=Filter()).subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatSimple, 2))
-        #Filter().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 2))
-    ),
-    namedtype.NamedType(
-        'equalityMatch',
-        AttributeValueAssertion().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 3))
-    ),
-    namedtype.NamedType(
-        'substrings',
-        SubstringFilter().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 4))
-    ),
-    namedtype.NamedType(
-        'greaterOrEqual',
-        AttributeValueAssertion().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 5))
-    ),
-    namedtype.NamedType(
-        'lessOrEqual',
-        AttributeValueAssertion().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 6))
-    ),
-    namedtype.NamedType(
-        'present',
-        AttributeDescription().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatSimple, 7))
-    ),
-    namedtype.NamedType(
-        'approxMatch',
-        AttributeValueAssertion().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 8))
-    ),
-    namedtype.NamedType(
-        'extensibleMatch',
-        MatchingRuleAssertion().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 9))
+def _make_filter_class(inner_filter_class):
+    # RFC 4511 Filter is recursive (and/or/not contain Filters), but
+    # pyasn1 cannot decode a Choice whose nested component instances
+    # were created before its componentType was assigned: they capture
+    # an empty componentType, so every composite filter failed to
+    # decode. Unroll the recursion a few levels instead, as
+    # pyasn1_modules.rfc2251 does with Filter/Filter2/Filter3. The
+    # innermost level only carries the leaf choices. Encoding is not
+    # depth-limited, as constructed Filter values nest freely.
+    leaf_choices = (
+        namedtype.NamedType(
+            'equalityMatch',
+            AttributeValueAssertion().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 3))
+        ),
+        namedtype.NamedType(
+            'substrings',
+            SubstringFilter().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 4))
+        ),
+        namedtype.NamedType(
+            'greaterOrEqual',
+            AttributeValueAssertion().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 5))
+        ),
+        namedtype.NamedType(
+            'lessOrEqual',
+            AttributeValueAssertion().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 6))
+        ),
+        namedtype.NamedType(
+            'present',
+            AttributeDescription().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatSimple, 7))
+        ),
+        namedtype.NamedType(
+            'approxMatch',
+            AttributeValueAssertion().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 8))
+        ),
+        namedtype.NamedType(
+            'extensibleMatch',
+            MatchingRuleAssertion().subtype(implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 9))
+        ),
     )
-)
+    if inner_filter_class is None:
+        choices = leaf_choices
+    else:
+        choices = (
+            namedtype.NamedType(
+                'and',
+                univ.SetOf(componentType=inner_filter_class()).subtype(
+                    implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 0))
+            ),
+            namedtype.NamedType(
+                'or',
+                univ.SetOf(componentType=inner_filter_class()).subtype(
+                    implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 1))
+            ),
+            namedtype.NamedType(
+                # not [2] Filter -- a single filter, unlike and/or
+                # which are SET OF Filter.
+                'not',
+                inner_filter_class().subtype(
+                    implicitTag=tag.Tag(tag.tagClassContext, tag.tagFormatConstructed, 2))
+            ),
+        ) + leaf_choices
+
+    class _Filter(DefaultSequenceAndSetBaseMixin, univ.Choice):
+        componentType = namedtype.NamedTypes(*choices)
+
+    return _Filter
+
+
+_Filter3 = _make_filter_class(None)
+_Filter2 = _make_filter_class(_Filter3)
+Filter = _make_filter_class(_Filter2)
+Filter.__name__ = 'Filter'
+Filter.__qualname__ = 'Filter'
 
 
 class SearchRequest(DefaultSequenceAndSetBaseMixin, univ.Sequence):
