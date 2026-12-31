@@ -89,12 +89,12 @@ from six import StringIO, BytesIO, b, assertRaisesRegex, assertCountEqual
 from impacket import smb, wintime
 from impacket.smb import SMB_DIALECT
 from impacket.smbserver import (
-    normalize_path, isInFileJail, SimpleSMBServer, SMBSERVER, SMB2Commands, TRANS2Commands,
+    normalize_path, isInFileJail, openFile, SimpleSMBServer, SMBSERVER, SMBCommands, SMB2Commands, TRANS2Commands,
 )
 from impacket.smbconnection import SMBConnection, SessionError, compute_lmhash, compute_nthash
 from impacket.nt_errors import (
-    STATUS_ACCESS_DENIED, STATUS_NETWORK_NAME_DELETED, STATUS_NOT_SUPPORTED, STATUS_OBJECT_PATH_SYNTAX_BAD,
-    STATUS_SUCCESS,
+    STATUS_ACCESS_DENIED, STATUS_NETWORK_NAME_DELETED, STATUS_NOT_SUPPORTED, STATUS_NO_SUCH_FILE,
+    STATUS_OBJECT_PATH_SYNTAX_BAD, STATUS_SUCCESS,
 )
 from impacket import smb3structs as smb2
 from threading import Thread
@@ -180,6 +180,53 @@ class SMBServerUnitTests(unittest.TestCase):
         self.assertFalse(isInFileJail(jail_path, "/tmp/filename"))
         self.assertFalse(isInFileJail(jail_path, "../filename"))
         self.assertFalse(isInFileJail(jail_path, "../../filename"))
+
+
+class SMBServerPathlessShareTests(unittest.TestCase):
+    """Check that trees without a filesystem path do not resolve against the server cwd."""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        (self.root / 'local.txt').write_text('local content')
+        old_cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, old_cwd)
+        self.connection = {
+            'ConnectedShares': {1: {'path': '', 'read only': 'yes', 'shareName': 'IPC$'}},
+            'OpenedFiles': {},
+            'SIDs': {},
+        }
+        self.server = Mock(spec=SMBSERVER)
+        self.server.getConnectionData.return_value = self.connection
+        self.server.getRegisteredNamedPipes.return_value = {}
+
+    def test_open_file_rejects_pathless_share(self):
+        opened, _, _, status = openFile('', 'local.txt', 0, 0, 0, True)
+        self.assertEqual(status, STATUS_NO_SUCH_FILE)
+        self.assertEqual(opened, 0)
+
+    def test_smb1_query_path_information_rejects_pathless_share(self):
+        flags = smb.SMB.FLAGS2_UNICODE
+        parameters = smb.SMBQueryPathInformation_Parameters(flags)
+        parameters['InformationLevel'] = smb.SMB_QUERY_FILE_BASIC_INFO
+        parameters['FileName'] = 'local.txt'.encode('utf-16le')
+        _, response_parameters, response_data, status = TRANS2Commands.queryPathInformation(
+            'test', self.server, {'Tid': 1, 'Flags2': flags}, parameters.getData(), b'', 4096)
+        self.assertEqual(status, STATUS_NO_SUCH_FILE)
+        self.assertEqual(response_parameters, b'')
+        self.assertEqual(response_data, b'')
+
+    def test_smb1_query_information_rejects_pathless_share(self):
+        flags = smb.SMB.FLAGS2_UNICODE
+        query = smb.SMBQueryInformation_Data(flags=flags)
+        query['FileName'] = 'local.txt'.encode('utf-16le')
+        commands, _, status = SMBCommands.smbQueryInformation(
+            'test', self.server, {'Parameters': b'', 'Data': query.getData()}, {'Tid': 1, 'Flags2': flags})
+        self.assertEqual(status, STATUS_NO_SUCH_FILE)
+        self.assertEqual(commands[0]['Parameters'], b'')
+        self.assertEqual(commands[0]['Data'], b'')
 
 
 class SMBServerDirectorySearchTests(unittest.TestCase):
@@ -637,6 +684,33 @@ class SimpleSMBServerFuncTests(unittest.TestCase):
             client.connectTree("unexistent")
 
         client.close()
+
+    def test_smbserver_ipc_share_restricted_to_named_pipes(self):
+        """Test that IPC$ cannot open local files while named pipes still work.
+        """
+        server = self.get_smbserver()
+        self.start_smbserver(server)
+
+        client = self.get_smbclient()
+        try:
+            client.login(self.username, self.password)
+            tree_id = client.connectTree("IPC$")
+
+            with self.assertRaises(SessionError) as context:
+                client.openFile(tree_id, self.share_unjailed_file)
+            self.assertEqual(context.exception.getErrorCode(), STATUS_NO_SUCH_FILE)
+
+            local_file = BytesIO()
+            with self.assertRaises(SessionError) as context:
+                client.getFile("IPC$", self.share_unjailed_file, local_file.write)
+            self.assertEqual(context.exception.getErrorCode(), STATUS_NO_SUCH_FILE)
+            self.assertEqual(local_file.getvalue(), b(""))
+
+            pipe_id = client.openFile(tree_id, "srvsvc")
+            client.closeFile(tree_id, pipe_id)
+            client.disconnectTree(tree_id)
+        finally:
+            client.close()
 
     def test_smbserver_list_path(self):
         """Test listing files in a shared folder.
