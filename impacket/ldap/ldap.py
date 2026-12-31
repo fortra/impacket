@@ -1047,7 +1047,10 @@ class LDAPConnection:
         if operator == '!':
             if len(filters) != 1:
                 raise LDAPFilterInvalidException("'not' filter must have exactly one element")
-            searchFilter['not'].setComponents(*filters)
+            # 'not' holds a single Filter, not a SET OF Filter.
+            searchFilter['not'].setComponentByName(
+                filters[0].getName(), filters[0].getComponent()
+            )
         elif operator == '&':
             if len(filters) == 0:
                 raise LDAPFilterInvalidException("'and' filter must have at least one element")
