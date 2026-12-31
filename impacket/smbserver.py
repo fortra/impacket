@@ -364,6 +364,10 @@ def openFile(path, fileName, accessMode, fileAttributes, openMode, readOnly):
     errorCode = 0
     mode = 0
 
+    if path == '':
+        errorCode = STATUS_NO_SUCH_FILE
+        return 0, mode, pathName, errorCode
+
     if not isInFileJail(path, fileName):
         LOG.error("Path not in current working directory")
         errorCode = STATUS_OBJECT_PATH_SYNTAX_BAD
@@ -991,16 +995,19 @@ class TRANS2Commands:
 
         if recvPacket['Tid'] in connData['ConnectedShares']:
             path = connData['ConnectedShares'][recvPacket['Tid']]['path']
-            try:
-                infoRecord, errorCode = queryPathInformation(path, decodeSMBString(recvPacket['Flags2'],
-                                                                                   queryPathInfoParameters['FileName']),
-                                                             queryPathInfoParameters['InformationLevel'])
-            except Exception as e:
-                smbServer.log("queryPathInformation: %s" % e, logging.ERROR, connData=connData)
+            if path == '':
+                errorCode = STATUS_NO_SUCH_FILE
+            else:
+                try:
+                    infoRecord, errorCode = queryPathInformation(path, decodeSMBString(recvPacket['Flags2'],
+                                                                                       queryPathInfoParameters['FileName']),
+                                                                 queryPathInfoParameters['InformationLevel'])
+                except Exception as e:
+                    smbServer.log("queryPathInformation: %s" % e, logging.ERROR, connData=connData)
 
-            if infoRecord is not None:
-                respParameters = smb.SMBQueryPathInformationResponse_Parameters()
-                respData = infoRecord
+                if infoRecord is not None:
+                    respParameters = smb.SMBQueryPathInformationResponse_Parameters()
+                    respData = infoRecord
         else:
             errorCode = STATUS_SMB_BAD_TID
 
@@ -2066,7 +2073,9 @@ class SMBCommands:
             path = connData['ConnectedShares'][recvPacket['Tid']]['path']
             fileName = normalize_path(decodeSMBString(recvPacket['Flags2'], queryInformation['FileName']))
             smbServer.log("smbQueryInformation: %s" % (fileName), logging.DEBUG, connData=connData)
-            if not isInFileJail(path, fileName):
+            if path == '':
+                errorCode = STATUS_NO_SUCH_FILE
+            elif not isInFileJail(path, fileName):
                 smbServer.log("Path not in current working directory", logging.ERROR, connData=connData)
                 errorCode = STATUS_OBJECT_PATH_SYNTAX_BAD
 
@@ -2277,6 +2286,11 @@ class SMBCommands:
                 return [respSMBCommand], None, STATUS_OBJECT_PATH_SYNTAX_BAD
 
             pathName = os.path.join(path, fileName)
+            if path == '' and str(pathName) not in smbServer.getRegisteredNamedPipes():
+                respSMBCommand['Parameters'] = b''
+                respSMBCommand['Data'] = b''
+                return [respSMBCommand], None, STATUS_NO_SUCH_FILE
+
             createDisposition = ntCreateAndXParameters['Disposition']
             mode = 0
 
@@ -3583,6 +3597,9 @@ class SMB2Commands:
                 return [smb2.SMB2Error()], None, STATUS_OBJECT_PATH_SYNTAX_BAD
 
             pathName = os.path.join(path, fileName)
+            if path == '' and ensure_str(pathName) not in smbServer.getRegisteredNamedPipes():
+                return [smb2.SMB2Error()], None, STATUS_NO_SUCH_FILE
+
             createDisposition = ntCreateRequest['CreateDisposition']
             mode = 0
 
