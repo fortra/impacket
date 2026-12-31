@@ -169,21 +169,24 @@ class HTTPRelayServer(Thread):
 
             if (proxy and proxyAuthHeader is None) or (not proxy and autorizationHeader is None):
                 self.do_AUTHHEAD(message = b'NTLM',proxy=proxy)
-                messageType = 0
-                token = None
+                return None, 0
+
+            if proxy:
+                typeX = proxyAuthHeader
             else:
-                if proxy:
-                    typeX = proxyAuthHeader
-                else:
-                    typeX = autorizationHeader
-                try:
-                    _, blob = typeX.split('NTLM')
-                    token = base64.b64decode(blob.strip())
-                except Exception:
-                    LOG.debug("(HTTP): Exception:", exc_info=True)
-                    self.do_AUTHHEAD(message = b'NTLM', proxy=proxy)
-                else:
-                    messageType = struct.unpack('<L',token[len('NTLMSSP\x00'):len('NTLMSSP\x00')+4])[0]
+                typeX = autorizationHeader
+            try:
+                _, blob = typeX.split('NTLM')
+                token = base64.b64decode(blob.strip())
+                if len(token) < 12 or token[:8] != b'NTLMSSP\x00':
+                    raise ValueError
+                messageType = struct.unpack('<L',token[len('NTLMSSP\x00'):len('NTLMSSP\x00')+4])[0]
+                if messageType not in (1, 3):
+                    raise ValueError
+            except Exception:
+                LOG.debug("(HTTP): Exception:", exc_info=True)
+                self.do_AUTHHEAD(message = b'NTLM', proxy=proxy)
+                return None, 0
 
             return token, messageType
 
