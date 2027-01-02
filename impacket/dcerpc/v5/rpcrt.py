@@ -1590,10 +1590,26 @@ class DCERPC_v5(DCERPC):
 
         self._transport.send(packet.get_packet())
 
-        s = self._transport.recv()
+        s = self._transport.recv(count=MSRPCHeader._SIZE)
 
         if s != 0:
+            if not s:
+                raise DCERPCException('Connection closed')
+            while len(s) < MSRPCHeader._SIZE:
+                chunk = self._transport.recv(count=MSRPCHeader._SIZE - len(s))
+                if not chunk:
+                    raise DCERPCException('Connection closed')
+                s += chunk
             resp = MSRPCHeader(s)
+            if resp['frag_len'] < MSRPCHeader._SIZE:
+                raise DCERPCException('Invalid DCE RPC fragment length: %d' % resp['frag_len'])
+            if len(s) < resp['frag_len']:
+                while len(s) < resp['frag_len']:
+                    chunk = self._transport.recv(count=resp['frag_len'] - len(s))
+                    if not chunk:
+                        raise DCERPCException('Connection closed')
+                    s += chunk
+                resp = MSRPCHeader(s)
         else:
             return 0 #mmm why not None?
 
