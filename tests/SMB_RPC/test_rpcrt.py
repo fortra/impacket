@@ -18,7 +18,8 @@ from impacket.dcerpc.v5.ndr import NDRCALL
 from impacket.dcerpc.v5 import transport, epm, samr
 from impacket.dcerpc.v5.dtypes import NULL
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_INTEGRITY, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, \
-    RPC_C_AUTHN_LEVEL_NONE, RPC_C_AUTHN_GSS_NEGOTIATE, RPC_C_AUTHN_WINNT
+    RPC_C_AUTHN_LEVEL_NONE, RPC_C_AUTHN_GSS_NEGOTIATE, RPC_C_AUTHN_WINNT, \
+    DCERPCException, DCERPC_v5, MSRPCHeader, MSRPCBindAck, MSRPC_BINDACK, CtxItemResult
 from impacket.dcerpc.v5.dtypes import RPC_UNICODE_STRING
 
 
@@ -68,6 +69,134 @@ class SMBTransportDisconnectTests(unittest.TestCase):
 
         connection.close.assert_called_once_with()
         self.assertIsNone(rpc_transport.get_socket())
+
+
+class DCERPCBindRecvTests(unittest.TestCase):
+    @staticmethod
+    def _build_bind_ack(secondary_addr=b'135'):
+        ctx_result = CtxItemResult()
+        ctx_result['Result'] = 0
+        ctx_result['Reason'] = 0
+        ctx_result['TransferSyntax'] = DCERPC_v5.NDRSyntax
+
+        sec_addr_len = len(secondary_addr) + 1
+        bind_ack = MSRPCBindAck()
+        bind_ack['type'] = MSRPC_BINDACK
+        bind_ack['max_tfrag'] = 5840
+        bind_ack['max_rfrag'] = 5840
+        bind_ack['assoc_group'] = 0x12345678
+        bind_ack['SecondaryAddrLen'] = sec_addr_len
+        bind_ack['SecondaryAddr'] = secondary_addr
+        bind_ack['Pad'] = b'\x00' * ((4 - ((sec_addr_len + bind_ack._SIZE) % 4)) % 4)
+        bind_ack['ctx_num'] = 1
+        bind_ack['ctx_items'] = ctx_result.getData()
+
+        raw = bytearray(bind_ack.getData())
+        # Populate frag_len in the 16-byte common header (offset 8, little-endian uint16)
+        raw[8:10] = len(raw).to_bytes(2, 'little')
+        return bytes(raw)
+
+    def _make_tcp_transport_with_chunks(self, chunks):
+        buf = list(chunks)
+        sock = Mock()
+        sock.send.return_value = 0
+
+        def fake_recv(n):
+            if not buf:
+                return b''
+            head = buf[0]
+            if len(head) <= n:
+                return buf.pop(0)
+            buf[0] = head[n:]
+            return head[:n]
+
+        sock.recv.side_effect = fake_recv
+        tcp_transport = transport.TCPTransport('127.0.0.1', 135)
+        tcp_transport._TCPTransport__socket = sock
+        return tcp_transport, buf
+
+    def test_bind_reassembles_split_bind_ack_body_over_tcp(self):
+        bind_ack = self._build_bind_ack()
+        # Split mid-TransferSyntax (reproduces struct.error from partial TCP recv)
+        split_at = len(bind_ack) - 12
+        tcp_transport, remaining = self._make_tcp_transport_with_chunks(
+            [bind_ack[:split_at], bind_ack[split_at:]]
+        )
+        dce = tcp_transport.get_dce_rpc()
+
+        resp = dce.bind(epm.MSRPC_UUID_PORTMAP)
+
+        self.assertEqual(resp['type'], MSRPC_BINDACK)
+        self.assertEqual(len(resp.getData()), len(bind_ack))
+        self.assertEqual(dce.transfer_syntax, DCERPC_v5.NDRSyntax)
+        self.assertEqual(remaining, [])
+
+    def test_bind_reassembles_split_header_and_preserves_trailing_bytes_over_tcp(self):
+        bind_ack = self._build_bind_ack()
+        trailing = b'NEXT_PDU_BYTES'
+        tcp_transport, remaining = self._make_tcp_transport_with_chunks(
+            [bind_ack[:6], bind_ack[6:16], bind_ack[16:30], bind_ack[30:] + trailing]
+        )
+        dce = tcp_transport.get_dce_rpc()
+
+        resp = dce.bind(epm.MSRPC_UUID_PORTMAP)
+
+        self.assertEqual(resp['type'], MSRPC_BINDACK)
+        self.assertEqual(len(resp.getData()), len(bind_ack))
+        self.assertEqual(remaining, [trailing])
+
+    def test_bind_reassembles_short_chunks_from_transport_ignoring_count(self):
+        bind_ack = self._build_bind_ack()
+        chunks = [bind_ack[:7], bind_ack[7:25], bind_ack[25:]]
+        fake_transport = Mock()
+        fake_transport.recv.side_effect = chunks
+        dce = DCERPC_v5(fake_transport)
+
+        resp = dce.bind(epm.MSRPC_UUID_PORTMAP)
+
+        self.assertEqual(resp['type'], MSRPC_BINDACK)
+        self.assertEqual(len(resp.getData()), len(bind_ack))
+        self.assertEqual(fake_transport.recv.call_count, 3)
+
+    def test_bind_handles_full_packet_in_single_recv(self):
+        bind_ack = self._build_bind_ack()
+        fake_transport = Mock()
+        fake_transport.recv.return_value = bind_ack
+        dce = DCERPC_v5(fake_transport)
+
+        resp = dce.bind(epm.MSRPC_UUID_PORTMAP)
+
+        self.assertEqual(resp['type'], MSRPC_BINDACK)
+        self.assertEqual(len(resp.getData()), len(bind_ack))
+        fake_transport.recv.assert_called_once_with(count=MSRPCHeader._SIZE)
+
+    def test_bind_returns_zero_when_transport_returns_zero(self):
+        fake_transport = Mock()
+        fake_transport.recv.return_value = 0
+        dce = DCERPC_v5(fake_transport)
+
+        self.assertEqual(dce.bind(epm.MSRPC_UUID_PORTMAP), 0)
+
+    def test_bind_raises_on_premature_eof(self):
+        bind_ack = self._build_bind_ack()
+        for chunks in ([b''], [bind_ack[:8], b''], [bind_ack[:20], b'']):
+            with self.subTest(chunks_len=[len(c) for c in chunks]):
+                fake_transport = Mock()
+                fake_transport.recv.side_effect = chunks
+                dce = DCERPC_v5(fake_transport)
+
+                with self.assertRaises(DCERPCException):
+                    dce.bind(epm.MSRPC_UUID_PORTMAP)
+
+    def test_bind_raises_on_invalid_frag_len(self):
+        bad_header = bytearray(self._build_bind_ack()[:MSRPCHeader._SIZE])
+        bad_header[8:10] = (MSRPCHeader._SIZE - 1).to_bytes(2, 'little')
+        fake_transport = Mock()
+        fake_transport.recv.return_value = bytes(bad_header)
+        dce = DCERPC_v5(fake_transport)
+
+        with self.assertRaises(DCERPCException):
+            dce.bind(epm.MSRPC_UUID_PORTMAP)
 
 
 # aimed at testing just the DCERPC engine, not the particular
